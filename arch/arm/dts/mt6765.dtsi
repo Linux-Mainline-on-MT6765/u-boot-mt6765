@@ -134,6 +134,22 @@
 			#clock-cells = <1>;
 		};
 
+        pio: pinctrl@10005000 {
+			compatible = "mediatek,mt6765-pinctrl";
+			reg = <0x10005000 0x1000>,
+			      <0x10002000 0x200>,
+			      <0x10002200 0x200>,
+			      <0x10002400 0x200>,
+			      <0x10002600 0x200>,
+			      <0x10002800 0x200>,
+			      <0x10002a00 0x200>,
+			      <0x10002c00 0x200>;
+			reg-names = "iocfg0", "iocfg_0", "iocfg_2", "iocfg_4",
+				    "iocfg_6", "iocfg_8", "iocfg_a", "iocfg_c";
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
 		uart0: serial@11002000 {
 			compatible = "mediatek,mt6577-uart";
 			reg = <0x11002000 0x400>;
