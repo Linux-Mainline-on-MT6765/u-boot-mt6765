@@ -4,8 +4,10 @@
 #include <config.h>
 #include <env.h>
 #include <init.h>
+#include <asm/armv8/cpu.h>
 #include <asm/global_data.h>
 #include <asm/io.h>
+#include <asm/system.h>
 #include <dm/device.h>
 
 DECLARE_GLOBAL_DATA_PTR;
@@ -58,11 +60,10 @@ int board_late_init(void)
 
 int print_cpuinfo(void)
 {
-	u32 midr;
+	u32 midr = read_midr();
 
-	asm volatile("mrc p15, 0, %0, c0, c0, 0" : "=r" (midr));
-	printf("CPU:   MediaTek MT6765 / MT6762, 8x Cortex-A53 r%up%u\n",
-	       (midr >> 20) & 0xf, midr & 0xf);
+	printf("CPU:   MediaTek MT6765 / MT6762, 8x Cortex-A53 r%up%u (EL%u)\n",
+	       (midr >> 20) & 0xf, midr & 0xf, current_el());
 
 	return 0;
 }
