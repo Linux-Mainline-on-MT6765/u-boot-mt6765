@@ -9,6 +9,11 @@
 	#address-cells = <1>;
 	#size-cells = <1>;
 
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
