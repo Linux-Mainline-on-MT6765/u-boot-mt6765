@@ -13,6 +13,7 @@
 
 /* infracfg */
 #define CLK_INFRA_ICUSB		0
-#define CLK_INFRA_NR_CLK	1
+#define CLK_INFRA_PMIC_AP	1
+#define CLK_INFRA_NR_CLK	2
 
 #endif

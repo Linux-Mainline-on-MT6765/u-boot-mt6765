@@ -74,6 +74,7 @@ static const struct mtk_gate_regs infra0_cg_regs = {
 
 static const struct mtk_gate infra_clks[] = {
 	GATE_INFRA0(CLK_INFRA_ICUSB, CLK_TOP_CLK26M, 8),
+	GATE_INFRA0(CLK_INFRA_PMIC_AP, CLK_TOP_CLK26M, 1),
 };
 
 MTK_GATE_CLK_TREE(ext_clock_rates, mt6765_infracfg_tree, infra_clks);
