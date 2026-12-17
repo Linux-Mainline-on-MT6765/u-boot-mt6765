@@ -10,6 +10,8 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/string.h>
+#include <power/mt6357.h>
+#include <power/pmic.h>
 
 #define KPD_BASE		0x10010000UL
 #define KP_MEM1			(KPD_BASE + 0x0004)
@@ -24,10 +26,27 @@
 #define KPD_COMBO_DELAY_MS	60
 
 struct mt6765_keypad_priv {
+	struct udevice *pmic;
 	bool vol_up_pressed;
 	bool vol_down_pressed;
 	bool both_pressed;
+	bool pwr_pressed;
 };
+
+static bool mt6765_keypad_power_pressed(struct mt6765_keypad_priv *priv)
+{
+	int val;
+
+	if (!priv->pmic)
+		return false;
+
+	val = pmic_reg_read(priv->pmic, MT6357_TOPSTATUS);
+	if (val < 0)
+		return false;
+
+	/* power key is active-low on TOPSTATUS bit 1 */
+	return !(val & MT6357_TOPSTATUS_PWRKEY_MASK);
+}
 
 static void mt6765_keypad_scan(bool *vol_up, bool *vol_down)
 {
@@ -49,9 +68,15 @@ static void mt6765_keypad_pinmux(void)
 static int mt6765_keypad_read_keys(struct input_config *input)
 {
 	struct mt6765_keypad_priv *priv = dev_get_priv(input->dev);
-	bool vol_up, vol_down;
+	bool vol_up, vol_down, pwr;
 
 	mt6765_keypad_scan(&vol_up, &vol_down);
+	pwr = mt6765_keypad_power_pressed(priv);
+
+	if (pwr != priv->pwr_pressed) {
+		priv->pwr_pressed = pwr;
+		input_add_keycode(input, KEY_ENTER, !pwr);
+	}
 
 	if (priv->both_pressed) {
 		if (!vol_up && !vol_down)
@@ -113,9 +138,17 @@ static const struct keyboard_ops mt6765_keypad_ops = {
 static int mt6765_keypad_probe(struct udevice *dev)
 {
 	struct keyboard_priv *uc_priv = dev_get_uclass_priv(dev);
+	struct mt6765_keypad_priv *priv = dev_get_priv(dev);
 	struct stdio_dev *sdev = &uc_priv->sdev;
 	struct input_config *input = &uc_priv->input;
 	int ret;
+
+	ret = uclass_get_device(UCLASS_PMIC, 0, &priv->pmic);
+	if (ret) {
+		log_warning("%s: PMIC not found, power key disabled\n",
+			    __func__);
+		priv->pmic = NULL;
+	}
 
 	mt6765_keypad_pinmux();
 
