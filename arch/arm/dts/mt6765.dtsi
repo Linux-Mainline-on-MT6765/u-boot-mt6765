@@ -155,6 +155,19 @@
 			#gpio-cells = <2>;
 		};
 
+		pwrap: pwrap@1000d000 {
+			compatible = "mediatek,mt6765-pwrap";
+			reg = <0x1000d000 0x1000>;
+
+			clocks = <&topckgen CLK_TOP_CLK26M>,
+				 <&infracfg CLK_INFRA_PMIC_AP>;
+			clock-names = "spi", "wrap";
+
+			main_pmic: pmic {
+				compatible = "mediatek,mt6357";
+			};
+		};
+
 		uart0: serial@11002000 {
 			compatible = "mediatek,mt6577-uart";
 			reg = <0x11002000 0x400>;
