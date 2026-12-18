@@ -102,7 +102,7 @@ config MT6765_KEYPAD
 	depends on DM_KEYBOARD && TARGET_MT6765
 	help
 	  Polled driver for the volume keys on MT6765 / MT6762.
-	  Vol+ is Up, Vol- is Down, both together are Enter.
+	  Vol+ is Up, Vol- is Down, Power is Enter.
 
 config TEGRA_KEYBOARD
 	bool "NVIDIA Tegra internal matrix keyboard controller support"
