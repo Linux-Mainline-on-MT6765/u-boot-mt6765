@@ -973,11 +973,36 @@ static const struct udevice_id mtk_pwrap_ids[] = {
 };
 
 
+static void mt6357_rmw(struct udevice *dev, u32 reg, u32 mask, u32 val)
+{
+	int cur = pmic_reg_read(dev, reg);
+
+	if (cur < 0) {
+		printf("poweroff: read 0x%x failed (%d)\n", reg, cur);
+		return;
+	}
+	pmic_reg_write(dev, reg, (cur & ~mask) | (val & mask));
+}
+
+static void mt6357_wait_wrtgr(struct udevice *dev)
+{
+	int i;
+
+	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+	for (i = 0; i < 1000; i++) {
+		int v = pmic_reg_read(dev, MT6357_RTC_BBPU);
+
+		if (v >= 0 && !(v & BIT(6)))
+			return;
+		mdelay(1);
+	}
+	puts("poweroff: WRTGR timeout\n");
+}
+
 int mtk_pm_poweroff(void)
 {
 	struct udevice *dev;
-	u32 val = 0;
-	int ret, i;
+	int val, ret, i, attempt;
 
 	ret = uclass_get_device(UCLASS_PMIC, 0, &dev);
 	if (ret) {
@@ -988,35 +1013,56 @@ int mtk_pm_poweroff(void)
 	puts("poweroff ...\n");
 	mdelay(100);
 
-	/* Stock LK rtc_bbpu_power_down sequence (MT6357) */
-	val = pmic_reg_read(dev, MT6357_RTC_BBPU);
-	printf("poweroff: BBPU before=0x%04x\n", val);
-	val = pmic_reg_read(dev, 0x5a0);
-	if (val >= 0) {
-		pmic_reg_write(dev, 0x5a0, val & ~0x140);
-		pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
-		mdelay(20);
-	}
-	pmic_reg_write(dev, 0x5bc, 0x586a);
-	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
-	mdelay(20);
-	pmic_reg_write(dev, 0x5bc, 0x9136);
-	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
-	mdelay(20);
+	for (attempt = 0; attempt < 11; attempt++) {
+		/* LK 0x480076a8: RTC_IRQ_EN (0x5a0) &= ~0x140 */
+		mt6357_rmw(dev, 0x5a0, 0x140, 0);
+		mt6357_wait_wrtgr(dev);
 
-	pmic_reg_write(dev, MT6357_RTC_BBPU, 0x4303);
-	pmic_reg_write(dev, 0x590, 0x10);
-	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
-	for (i = 0; i < 100; i++) {
-		mdelay(10);
-		val = pmic_reg_read(dev, MT6357_RTC_BBPU);
-		if (val >= 0 && !(val & BIT(1)))
-			break;
+		/* LK 0x48007560: PMIC + RTC powerdown setup */
+		mt6357_rmw(dev, 0x1a, BIT(1), BIT(1));
+		mt6357_rmw(dev, 0x1a, BIT(3), BIT(3));
+		mt6357_rmw(dev, 0x514, BIT(2), BIT(2));
+		mt6357_rmw(dev, MT6357_RTC_BBPU, 0x4320, 0x4320);
+		mt6357_wait_wrtgr(dev);
+		mt6357_rmw(dev, 0x5ac, 0x700, 0x500);
+		mt6357_wait_wrtgr(dev);
+		mt6357_rmw(dev, MT6357_RTC_BBPU, 0x4320, 0x4320);
+		mt6357_wait_wrtgr(dev);
+		val = pmic_reg_read(dev, 0x5ae);
+		pmic_reg_write(dev, 0x5ae, 0x1a57);
+		mdelay(1);
+		pmic_reg_write(dev, 0x5ae, 0x2b68);
+		mdelay(1);
+		pmic_reg_write(dev, 0x5ae, (val >= 0 ? (u32)val : 0) | 0x100);
+		mdelay(1);
+
+		/* LK 0x48007538: RTC_CON (0x5bc) key sequence */
+		pmic_reg_write(dev, 0x5bc, 0x586a);
+		mt6357_wait_wrtgr(dev);
+		pmic_reg_write(dev, 0x5bc, 0x9136);
+		mt6357_wait_wrtgr(dev);
+
+		/* LK rtc_bbpu_power_down: arm powerdown */
+		pmic_reg_write(dev, MT6357_RTC_BBPU, 0x4303);
+		pmic_reg_write(dev, 0x590, 0x10);
+		mt6357_wait_wrtgr(dev);
+		for (i = 0; i < 1000; i++) {
+			val = pmic_reg_read(dev, MT6357_RTC_BBPU);
+			if (val >= 0 && !(val & BIT(1)))
+				break;
+			mdelay(1);
+		}
+		printf("poweroff: try %d BBPU wait=0x%04x\n", attempt, val);
+		mt6357_rmw(dev, MT6357_RTC_BBPU, 0x4320, 0x4320);
+		mt6357_wait_wrtgr(dev);
+
+		/* LK 0x48006f38(0): POWER_HOLD off, read PowerHold 0x436 */
+		mt6357_rmw(dev, 0xa08, BIT(0), 0);
+		val = pmic_reg_read(dev, 0x436);
+		printf("poweroff: MT6357 PowerHold = 0x%x\n", val);
+		mdelay(100);
 	}
-	printf("poweroff: BBPU wait=0x%04x\n", val);
-	pmic_reg_write(dev, MT6357_RTC_BBPU, val | 0x4320);
-	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
-	mdelay(1000);
+
 	val = pmic_reg_read(dev, MT6357_RTC_BBPU);
 	printf("poweroff: BBPU later=0x%04x\n", val);
 	return 0;

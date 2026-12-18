@@ -2491,6 +2491,7 @@ static int usb_eth_probe(struct udevice *dev)
 		return -EINVAL;
 	}
 
+	priv->eth_driver.function	= (char *)driver_desc;
 	priv->eth_driver.speed		= DEVSPEED;
 	priv->eth_driver.bind		= eth_bind;
 	priv->eth_driver.unbind		= eth_unbind;
@@ -2513,8 +2514,7 @@ static int usb_eth_remove(struct udevice *dev)
 
 static int usb_eth_unbind(struct udevice *dev)
 {
-	udc_device_put(dev->parent);
-
+	/* Keep the UDC probed; usbacm and usb_ether share it across restarts. */
 	return 0;
 }
 

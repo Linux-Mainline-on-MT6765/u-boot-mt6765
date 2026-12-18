@@ -5,6 +5,7 @@
 
 obj-$(CONFIG_$(PHASE_)USB_GADGET) += epautoconf.o config.o usbstring.o
 obj-$(CONFIG_$(PHASE_)USB_ETHER) += epautoconf.o config.o usbstring.o ether.o
+obj-$(CONFIG_$(PHASE_)USB_ETHER) += usbnet_cmd.o
 obj-$(CONFIG_$(PHASE_)USB_ETH_RNDIS) += rndis.o
 obj-$(CONFIG_$(PHASE_)USB_FUNCTION_FASTBOOT) += f_fastboot.o
 
@@ -33,3 +34,4 @@ endif
 endif
 
 obj-$(CONFIG_CI_UDC) += ci_udc.o
+

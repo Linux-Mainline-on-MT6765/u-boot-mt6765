@@ -18,6 +18,17 @@
 		i2c0 = &i2c5;
 	};
 
+	rtc {
+		compatible = "mediatek,mt6357-rtc";
+		status = "okay";
+	};
+
+	wdt: watchdog@10007000 {
+		compatible = "mediatek,mt6765-wdt";
+		reg = <0x10007000 0x1000>;
+		status = "okay";
+	};
+
 	chosen {
 		stdout-path = "serial0:921600n8";
 	};

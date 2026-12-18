@@ -23,6 +23,7 @@
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
 #include <linux/usb/cdc.h>
+#include <linux/delay.h>
 
 #define REQ_SIZE_MAX	512
 
@@ -655,10 +656,29 @@ static int acm_stdio_start(struct stdio_dev *dev)
 		return -ENODEV;
 
 	/*
-	 * Do not block waiting for the host here: the gadget is connected
-	 * now and interrupts are pumped from acm_stdio_tstc(), so the
-	 * console/menu must come up even with no USB cable attached.
+	 * If the host is already connected at boot it starts enumeration
+	 * immediately (and may have seen the previous boot stage on this
+	 * port).  Force a fresh D+ connect and service the UDC for a while
+	 * so descriptors are answered, then continue without blocking
+	 * forever (menu must come up even with no USB cable attached).
 	 */
+	{
+		extern int g_dnl_usb_connect(void);
+		int i;
+
+		/*
+		 * D+ stayed low through bind.  Keep it low a bit longer so a
+		 * host that was already attached at boot registers a real
+		 * disconnect, then connect once and service the UDC.
+		 */
+		mdelay(300);
+		g_dnl_usb_connect();
+		for (i = 0; i < 1500; i++) {
+			dm_usb_gadget_handle_interrupts(udc);
+			mdelay(1);
+		}
+	}
+
 	return 0;
 }
 

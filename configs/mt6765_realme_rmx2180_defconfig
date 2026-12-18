@@ -15,6 +15,14 @@ CONFIG_EFI_VARIABLE_NO_STORE=y
 CONFIG_EFI_IP4_CONFIG2_PROTOCOL=y
 CONFIG_EFI_HTTP_PROTOCOL=y
 CONFIG_EFI_HTTP_BOOT=y
+CONFIG_EFI_LOADER=y
+CONFIG_EFI_BINARY_EXEC=y
+CONFIG_EFI_BOOTMGR=y
+CONFIG_CMD_BOOTEFI=y
+CONFIG_CMD_BOOTEFI_BINARY=y
+CONFIG_CMD_BOOTEFI_BOOTMGR=y
+CONFIG_EFI_PARTITION=y
+CONFIG_FS_FAT=y
 # CONFIG_BOOTEFI_HELLO_COMPILE is not set
 # CONFIG_BOOTEFI_TESTAPP_COMPILE is not set
 # CONFIG_TIMESTAMP is not set
@@ -24,7 +32,7 @@ CONFIG_SD_BOOT=y
 CONFIG_BOOTDELAY=1
 CONFIG_IMAGE_PRE_LOAD=y
 CONFIG_USE_BOOTCOMMAND=y
-CONFIG_BOOTCOMMAND="bdinfo; coninfo; setenv stdin serial,mt6765-keypad,usbacm; setenv stdout serial,usbacm,vidconsole; setenv stderr serial,usbacm,vidconsole; setenv bootargs 'console=tty0 console=ttyGS0 root=/dev/mmcblk0p45 rootwait rootdelay=2 PMOS_NOSPLASH clk_ignore_unused regulator_ignore_unused pd_ignore_unused loglevel=8 fbcon=map:0 fw_devlink=permissive cma=128M'; setenv bootmenu_0 'U-Boot console=echo'; setenv bootmenu_1 'Fastboot usb=fastboot usb 0'; setenv bootmenu_2 'Boot from boot partition=part start mmc 0 boot bootstart; part size mmc 0 boot bootsize; mmc read 0x50000000 ${bootstart} ${bootsize}; abootimg addr 0x50000000; bootm 0x50000000'; setenv bootmenu_3 'Reboot=reset'; setenv bootmenu_default 0; bootmenu 3"
+CONFIG_BOOTCOMMAND="bdinfo; coninfo; setenv stdout serial,vidconsole; setenv stderr serial,vidconsole; setenv stdin serial,mt6765-keypad; setenv bootargs 'console=tty0 console=ttyGS0 root=/dev/mmcblk0p45 rootwait rootdelay=2 PMOS_NOSPLASH clk_ignore_unused regulator_ignore_unused pd_ignore_unused loglevel=8 maxcpus=1 fbcon=nodefer fbcon=map:0 fw_devlink=permissive cma=128M'; setenv bootmenu_0 'U-Boot console=echo'; setenv bootmenu_1 'Fastboot usb=fastboot usb 0'; setenv bootmenu_2 'Boot from boot partition=part start mmc 0 boot bootstart; part size mmc 0 boot bootsize; mmc read 0x50000000 ${bootstart} ${bootsize}; abootimg addr 0x50000000; bootm 0x50000000'; setenv bootmenu_3 'Reboot=reset'; setenv efi_boot 'if test x${efipart} = x; then setenv efipart 0:46; fi; if test x${efi_path} = x; then setenv efi_path /EFI/BOOT/BOOTAA64.EFI; fi; echo EFI boot from mmc ${efipart} ${efi_path}; load mmc ${efipart} ${loadaddr} ${efi_path}; bootefi ${loadaddr}'; setenv bootmenu_4 'Boot EFI/GRUB from FAT=run efi_boot'; setenv bootmenu_default 0; setenv stdout serial,usbacm,vidconsole; setenv stderr serial,usbacm,vidconsole; setenv stdin serial,mt6765-keypad,usbacm; bootmenu 3"
 # CONFIG_SYS_CONSOLE_IS_IN_ENV is not set
 # CONFIG_CYCLIC is not set
 CONFIG_BOARD_LATE_INIT=y
@@ -54,6 +62,7 @@ CONFIG_CMD_USB_MASS_STORAGE=y
 CONFIG_CMD_WRITE=y
 CONFIG_CMD_CAT=y
 CONFIG_CMD_PING=y
+CONFIG_CMD_TFTPPUT=y
 CONFIG_CMD_DATE=y
 CONFIG_CMD_EXT2=y
 CONFIG_CMD_EXT4=y
@@ -108,3 +117,9 @@ CONFIG_BQ25890=y
 CONFIG_CMD_UMS_ABORT_KEYED=y
 CONFIG_ARMV8_PSCI=y
 CONFIG_ARMV8_PSCI_NR_CPUS=8
+CONFIG_DM_RTC=y
+CONFIG_RTC_MT6357=y
+CONFIG_WDT=y
+CONFIG_WDT_MTK=y
+CONFIG_CMD_WDT=y
+# CONFIG_WATCHDOG_AUTOSTART is not set

@@ -11,5 +11,13 @@ ENTRY(save_boot_params)
 	ldr	x10, =0x22000000
 	str	w10, [x9]
 
+	/* Save preloader boot registers (x0..x7) for later inspection */
+	adrp	x9, mtk_boot_regs
+	add	x9, x9, :lo12:mtk_boot_regs
+	stp	x0, x1, [x9]
+	stp	x2, x3, [x9, #16]
+	stp	x4, x5, [x9, #32]
+	stp	x6, x7, [x9, #48]
+
 	b	save_boot_params_ret
 ENDPROC(save_boot_params)
