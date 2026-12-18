@@ -126,7 +126,7 @@ static struct usb_cdc_union_desc acm_union_desc = {
 static struct usb_endpoint_descriptor acm_fs_notify_desc = {
 	.bLength =              USB_DT_ENDPOINT_SIZE,
 	.bDescriptorType =      USB_DT_ENDPOINT,
-	.bEndpointAddress =     3 | USB_DIR_IN,
+	.bEndpointAddress =     USB_DIR_IN,
 	.bmAttributes =         USB_ENDPOINT_XFER_INT,
 	.wMaxPacketSize =       __constant_cpu_to_le16(64),
 	.bInterval =            32,
@@ -520,16 +520,6 @@ static void __acm_tx(struct f_acm *f_acm)
 	} while (1);
 }
 
-static bool acm_connected(struct stdio_dev *dev)
-{
-	struct f_acm *f_acm = stdio_to_acm(dev);
-
-	/* give a chance to process udc irq */
-	dm_usb_gadget_handle_interrupts(f_acm->udc);
-
-	return f_acm->connected;
-}
-
 static int acm_add(struct usb_configuration *c)
 {
 	struct f_acm *f_acm;
@@ -654,13 +644,11 @@ static int acm_stdio_start(struct stdio_dev *dev)
 	else
 		return -ENODEV;
 
-	while (!acm_connected(dev)) {
-		if (ctrlc())
-			return -ECANCELED;
-
-		schedule();
-	}
-
+	/*
+	 * Do not block waiting for the host here: the gadget is connected
+	 * now and interrupts are pumped from acm_stdio_tstc(), so the
+	 * console/menu must come up even with no USB cable attached.
+	 */
 	return 0;
 }
 

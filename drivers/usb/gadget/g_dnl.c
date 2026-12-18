@@ -237,6 +237,30 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 
 	g_dnl_bind_fixup(&device_desc, cdev->driver->name);
 
+	if (!strcmp(cdev->driver->name, "usb_serial_acm")) {
+		/*
+		 * Keep the CDC console off Android's VID/PID so Windows does
+		 * not bind the Google ADB WinUSB driver to it.  Leave the
+		 * device class at per-interface (0/0/0): Windows then matches
+		 * USB\COMPOSITE and binds usbccgp + usbser automatically.
+		 */
+		device_desc.idVendor = cpu_to_le16(0x0525);
+		device_desc.idProduct = cpu_to_le16(0xa4a7);
+		device_desc.bDeviceClass = USB_CLASS_PER_INTERFACE;
+		device_desc.bDeviceSubClass = 0;
+		device_desc.bDeviceProtocol = 0;
+		g_dnl_set_product("RMX2180 U-Boot console");
+	} else {
+		device_desc.idVendor =
+			cpu_to_le16(CONFIG_USB_GADGET_VENDOR_NUM);
+		device_desc.idProduct =
+			cpu_to_le16(CONFIG_USB_GADGET_PRODUCT_NUM);
+		device_desc.bDeviceClass = USB_CLASS_PER_INTERFACE;
+		device_desc.bDeviceSubClass = 0;
+		device_desc.bDeviceProtocol = 0;
+		g_dnl_set_product(NULL);
+	}
+
 	if (strlen(g_dnl_serial)) {
 		id = usb_string_id(cdev);
 		if (id < 0)
