@@ -72,9 +72,25 @@ static const struct mtk_gate_regs infra0_cg_regs = {
 		.flags = CLK_GATE_SETCLR | CLK_PARENT_TOPCKGEN,	\
 	}
 
+static const struct mtk_gate_regs infra3_cg_regs = {
+	.set_ofs = 0x88,
+	.clr_ofs = 0x8c,
+	.sta_ofs = 0x94,
+};
+
+#define GATE_INFRA3(_id, _parent, _shift) {			\
+		.id = _id,					\
+		.parent = _parent,				\
+		.regs = &infra3_cg_regs,			\
+		.shift = _shift,				\
+		.flags = CLK_GATE_SETCLR | CLK_PARENT_TOPCKGEN,	\
+	}
+
 static const struct mtk_gate infra_clks[] = {
 	GATE_INFRA0(CLK_INFRA_ICUSB, CLK_TOP_CLK26M, 8),
 	GATE_INFRA0(CLK_INFRA_PMIC_AP, CLK_TOP_CLK26M, 1),
+	GATE_INFRA0(CLK_INFRA_I2C_AP, CLK_TOP_CLK26M, 11),
+	GATE_INFRA3(CLK_INFRA_AP_DMA, CLK_TOP_CLK26M, 18),
 };
 
 MTK_GATE_CLK_TREE(ext_clock_rates, mt6765_infracfg_tree, infra_clks);

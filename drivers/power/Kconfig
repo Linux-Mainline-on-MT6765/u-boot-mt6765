@@ -483,6 +483,23 @@ config POWER_MT6323
 	  This adds poweroff driver for mt6323
 	  this pmic is used on mt7623 / Bananapi R2
 
+config BQ25890
+	bool "TI BQ25890 charger status / OTG boost control"
+	depends on DM_I2C
+	help
+	  Enable the 'bq25890' command for the TI BQ25890 charger:
+	  VBUS/charge status and OTG 5V boost (REG0x03 bit5).
+
+config BQ25890_I2C_BUS
+	int "BQ25890 I2C bus number"
+	depends on BQ25890
+	default 0
+
+config BQ25890_I2C_ADDR
+	hex "BQ25890 I2C address"
+	depends on BQ25890
+	default 0x6a
+
 config PALMAS_POWER
 	bool "Palmas power support"
 	depends on OMAP54XX
