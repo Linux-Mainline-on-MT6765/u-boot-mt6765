@@ -4,3 +4,4 @@
 obj-y += init.o
 obj-y += lowlevel_init.o
 obj-y += serialno.o
+obj-$(CONFIG_ARMV8_PSCI) += psci.o

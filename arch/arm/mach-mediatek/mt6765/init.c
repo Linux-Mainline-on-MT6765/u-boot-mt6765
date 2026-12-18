@@ -2,8 +2,10 @@
 // Copyright (c) 2026 knukima <knukima@proton.me>
 
 #include <config.h>
+#include <command.h>
 #include <env.h>
 #include <init.h>
+#include <linux/arm-smccc.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <asm/armv8/cpu.h>
@@ -13,20 +15,6 @@
 #include <dm/device.h>
 
 DECLARE_GLOBAL_DATA_PTR;
-
-#define TOPRGU_BASE		0x10007000
-#define TOPRGU_WDT_MODE		(TOPRGU_BASE + 0x00)
-#define TOPRGU_WDT_LENGTH	(TOPRGU_BASE + 0x04)
-#define TOPRGU_WDT_RST		(TOPRGU_BASE + 0x08)
-#define TOPRGU_WDT_SWRST	(TOPRGU_BASE + 0x14)
-#define TOPRGU_SWRST_KEY	0x1209
-#define TOPRGU_WDT_RST_KEY	0x1971
-#define TOPRGU_WDT_LENGTH_KEY	0x8
-#define TOPRGU_WDT_MODE_KEY	0x22000000
-#define WDT_MODE_EN		BIT(0)
-#define WDT_MODE_EXRST_EN	BIT(2)
-#define WDT_MODE_IRQ_EN		BIT(3)
-#define WDT_MODE_DUAL_EN	BIT(6)
 
 /* Framebuffer window reserved by the stock bootloader (LK) */
 #define BLOSSOM_FB_BASE		0x7ec50000
@@ -96,23 +84,80 @@ int print_cpuinfo(void)
 	return 0;
 }
 
+#define TOPRGU_BASE		0x10007000
+
+static int do_socinfo(struct cmd_tbl *cmdtp, int flag, int argc,
+		      char *const argv[])
+{
+	struct arm_smccc_res res;
+
+	printf("EL%d\n", current_el());
+	if (current_el() != 3) {
+		arm_smccc_smc(0x84000000, 0, 0, 0, 0, 0, 0, 0, &res);
+		printf("PSCI version: 0x%lx\n", (unsigned long)res.a0);
+	}
+	printf("TOPRGU MODE=%08x LEN=%08x SWRST=%08x\n",
+	       readl((void *)TOPRGU_BASE), readl((void *)(TOPRGU_BASE + 4)),
+	       readl((void *)(TOPRGU_BASE + 0x14)));
+	return 0;
+}
+
+U_BOOT_CMD(socinfo, 1, 0, do_socinfo, "show exception level and PSCI state", "");
+
+static int do_pscitest(struct cmd_tbl *cmdtp, int flag, int argc,
+		       char *const argv[])
+{
+	struct arm_smccc_res res;
+
+	puts("PSCI_FEATURES(CPU_SUSPEND): ");
+	arm_smccc_smc(0x8400000a, 0x84000001, 0, 0, 0, 0, 0, 0, &res);
+	printf("0x%lx\n", (unsigned long)res.a0);
+	puts("PSCI_FEATURES(SYSTEM_RESET): ");
+	arm_smccc_smc(0x8400000a, 0x84000009, 0, 0, 0, 0, 0, 0, &res);
+	printf("0x%lx\n", (unsigned long)res.a0);
+	puts("MIGRATE_INFO_TYPE: ");
+	arm_smccc_smc(0x84000006, 0, 0, 0, 0, 0, 0, 0, &res);
+	printf("0x%lx\n", (unsigned long)res.a0);
+	puts("AFFINITY_INFO(cpu0): ");
+	arm_smccc_smc(0x84000004, 0, 0, 0, 0, 0, 0, 0, &res);
+	printf("0x%lx\n", (unsigned long)res.a0);
+	return 0;
+}
+
+U_BOOT_CMD(pscitest, 1, 0, do_pscitest, "probe individual PSCI calls", "");
+
 void reset_cpu(void)
 {
-	u32 reg = readl(TOPRGU_WDT_MODE);
+	u32 mode, r;
+
+	if (current_el() == 3) {
+		asm volatile("dsb sy\nisb\nmsr rmr_el3, %0\nisb"
+			     : : "r"(3UL) : "memory");
+	}
 
 	/*
-	 * Arm the watchdog for a system reset (as the kernel mtk_wdt driver
-	 * does): enable WDT, enable external reset, set a 1 s timeout
-	 * (length = (1 << 6) << 5), reload, then trigger SW reset.
+	 * Stock LK mtk_wdt_reset() sequence for TOPRGU on MT6765:
+	 * reload, configure MODE and 0x24, program 0x48 if idle, wait
+	 * 100 ms, then write the SWRST key.
 	 */
-	reg &= ~(WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN);
-	reg |= WDT_MODE_EN | WDT_MODE_EXRST_EN | TOPRGU_WDT_MODE_KEY;
-	writel((1 << 11) | TOPRGU_WDT_LENGTH_KEY, TOPRGU_WDT_LENGTH);
-	writel(TOPRGU_WDT_RST_KEY, TOPRGU_WDT_RST);
-	writel(reg, TOPRGU_WDT_MODE);
-
-	while (1) {
-		writel(TOPRGU_SWRST_KEY, TOPRGU_WDT_SWRST);
-		mdelay(5);
+	writel(0x1971, (void *)(TOPRGU_BASE + 0x08));
+	writel((1 << 11) | 0x8, (void *)(TOPRGU_BASE + 0x04));
+	mode = readl((void *)TOPRGU_BASE);
+	mode &= ~0x58;
+	mode |= 0x22000000 | 0x4 | 0x1;
+	r = readl((void *)(TOPRGU_BASE + 0x24));
+	r &= ~0x2000;
+	writel(mode, (void *)TOPRGU_BASE);
+	writel(r, (void *)(TOPRGU_BASE + 0x24));
+	writel(0x1971, (void *)(TOPRGU_BASE + 0x08));
+	if (readl((void *)(TOPRGU_BASE + 0x0c)) == 0) {
+		r = readl((void *)(TOPRGU_BASE + 0x48));
+		r &= ~0x20000;
+		r |= 0x95000000;
+		writel(r, (void *)(TOPRGU_BASE + 0x48));
 	}
+	mdelay(100);
+	writel(0x1209, (void *)(TOPRGU_BASE + 0x14));
+	while (1)
+		mdelay(100);
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (c) 2026 knukima <knukima@proton.me>
 
+#include <dt-bindings/clock/mt6765-clk.h>
+
 /dts-v1/;
 
 #include "mt6765.dtsi"
@@ -13,6 +15,7 @@
 		serial0 = &uart0;
 		mmc0 = &mmc0;
 		mmc1 = &mmc1;
+		i2c0 = &i2c5;
 	};
 
 	chosen {
@@ -41,6 +44,19 @@
 			reg = <0x14014000 0x1000>;
 			status = "okay";
 		};
+
+		/* i2c5: bus 0 (aliased) - BQ25890 charger at 0x6a */
+		i2c5: i2c@11016000 {
+			compatible = "mediatek,mt6765-i2c", "mediatek,mt8183-i2c";
+			reg = <0x11016000 0x1000>, <0x11000580 0x80>;
+			clocks = <&infracfg CLK_INFRA_I2C_AP>,
+				 <&infracfg CLK_INFRA_AP_DMA>;
+			clock-names = "main", "dma";
+			clock-frequency = <100000>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c5_pins>;
+			status = "okay";
+		};
 	};
 
 &uart0 {
@@ -67,4 +83,12 @@
 	max-frequency = <50000000>;
 	broken-cd;
 	status = "okay";
+};
+
+&pio {
+	i2c5_pins: i2c5-pins {
+		pins {
+			pinmux = <0x3001 0x3101>; /* GPIO48/49 func1 SCL5/SDA5 */
+		};
+	};
 };

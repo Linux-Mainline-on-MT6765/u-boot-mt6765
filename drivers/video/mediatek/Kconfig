@@ -81,7 +81,7 @@ config VIDEO_MEDIATEK_HDMI
 	  mixer, DPI) to scan out the U-Boot framebuffer over HDMI.
 
 config VIDEO_MTK_MT6765_DSI
-	bool "Minimal MT6765 DSI panel driver (RMX2180 HX83102D)"
+	bool "Minimal MT6765 DSI panel driver (HX83102D)"
 	depends on VIDEO && ARCH_MEDIATEK
 	help
 	  Self-contained display driver for MediaTek MT6765: powers the DIS

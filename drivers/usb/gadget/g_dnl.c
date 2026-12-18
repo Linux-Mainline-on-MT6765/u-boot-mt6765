@@ -249,7 +249,7 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 		device_desc.bDeviceClass = USB_CLASS_PER_INTERFACE;
 		device_desc.bDeviceSubClass = 0;
 		device_desc.bDeviceProtocol = 0;
-		g_dnl_set_product("RMX2180 U-Boot console");
+		g_dnl_set_product("U-Boot USB console");
 	} else {
 		device_desc.idVendor =
 			cpu_to_le16(CONFIG_USB_GADGET_VENDOR_NUM);

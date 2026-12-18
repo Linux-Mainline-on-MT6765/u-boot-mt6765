@@ -14,6 +14,8 @@
 /* infracfg */
 #define CLK_INFRA_ICUSB		0
 #define CLK_INFRA_PMIC_AP	1
-#define CLK_INFRA_NR_CLK	2
+#define CLK_INFRA_I2C_AP		2
+#define CLK_INFRA_AP_DMA		3
+#define CLK_INFRA_NR_CLK		4
 
 #endif

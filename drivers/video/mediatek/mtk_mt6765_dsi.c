@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
- * Minimal self-contained display driver for MediaTek MT6765 (RMX2180):
+ * Minimal self-contained display driver for MediaTek MT6765:
  * RDMA0 standalone memory mode -> MMSYS -> DSI0 -> MIPI D-PHY ->
  * Himax HX83102D panel (720x1600, 3 lanes, RGB888, sync-pulse video mode).
+ * Framebuffer memory is taken from the /reserved-memory framebuffer node.
  */
 
 #include <asm/global_data.h>
 #include <asm/io.h>
+#include <command.h>
 #include <cpu_func.h>
 #include <dm.h>
+#include <fdtdec.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
@@ -33,6 +36,40 @@ DECLARE_GLOBAL_DATA_PTR;
 #define FB_WIDTH	720
 #define FB_HEIGHT	1600
 #define FB_SIZE		(FB_WIDTH * FB_HEIGHT * 4)
+
+static u32 fb_base = FB_BASE;
+static u32 fb_size = FB_SIZE;
+
+static void mt6765_fb_from_dt(void)
+{
+	const void *blob = gd->fdt_blob;
+	int off, sub;
+
+	if (!blob)
+		return;
+	off = fdt_path_offset(blob, "/reserved-memory");
+	if (off < 0)
+		return;
+	fdt_for_each_subnode(sub, blob, off) {
+		const char *name = fdt_get_name(blob, sub, NULL);
+		const fdt32_t *reg;
+		int len;
+
+		if (!name || strncmp(name, "framebuffer", 11))
+			continue;
+		reg = fdt_getprop(blob, sub, "reg", &len);
+		if (reg && len >= 8) {
+			if (len >= 16) {
+				fb_base = fdt32_to_cpu(reg[1]);
+				fb_size = fdt32_to_cpu(reg[3]);
+			} else {
+				fb_base = fdt32_to_cpu(reg[0]);
+				fb_size = fdt32_to_cpu(reg[1]);
+			}
+		}
+		break;
+	}
+}
 
 static inline void __iomem *A(u32 addr)
 {
@@ -363,6 +400,90 @@ static int panel_init(void)
 	return 0;
 }
 
+static bool mt6765_video_on;
+static u32 mt6765_brightness = 0xfff;
+
+static void mt6765_lane_ready(void)
+{
+	u32 i;
+
+	dsi_mask(0x10, BIT(2), BIT(2));
+	dsi_mask(0x10, 0, BIT(2));
+	writel(~(u32)BIT(6), A(DSI + 0x0c));
+	dsi_mask(0x108, BIT(3), BIT(3));
+	dsi_mask(0x08, BIT(6), BIT(6));
+	dsi_mask(0x18, 0x1c, 0x3c);
+	dsi_mask(0x14, BIT(20), BIT(20));
+	writel(0x55, A(DSI + 0xa0));
+	dsi_mask(0x00, BIT(2), BIT(2));
+	for (i = 0; i < 200000; i++) {
+		if (readl(A(DSI + 0x0c)) & BIT(6))
+			break;
+		udelay(10);
+	}
+	dsi_mask(0x08, 0, BIT(6));
+	dsi_mask(0x00, 0, BIT(2));
+	dsi_mask(0x14, 0, BIT(20));
+	writel(~(u32)BIT(6), A(DSI + 0x0c));
+	dsi_mask(0x10, BIT(0), BIT(0));
+	dsi_mask(0x10, 0, BIT(0));
+	dsi_mask(0x104, 0, BIT(0));
+}
+
+static int mt6765_set_brightness(u32 val)
+{
+	u8 b[3];
+	u32 i;
+
+	if (val > 0xfff)
+		val = 0xfff;
+	b[0] = 0x51;
+	b[1] = (val >> 8) & 0x0f;
+	b[2] = val & 0xff;
+	mt6765_brightness = val;
+
+	if (!mt6765_video_on)
+		return dsi_send(b, sizeof(b), false);
+
+	/* Stop video, switch to command mode and wait for VM_DONE */
+	writel(0, A(DSI + 0x00));
+	writel(~(u32)BIT(3), A(DSI + 0x0c));
+	dsi_mask(0x14, 0, 0x3);
+	for (i = 0; i < 50000; i++) {
+		if (readl(A(DSI + 0x0c)) & BIT(3))
+			break;
+		udelay(10);
+	}
+	mt6765_lane_ready();
+	dsi_send(b, sizeof(b), false);
+
+	/* Restart sync-pulse video stream */
+	dsi_mask(0x104, BIT(0), BIT(0));
+	dsi_mask(0x14, 1, 0x3);
+	writel(0, A(DSI + 0x00));
+	writel(1, A(DSI + 0x00));
+	return 0;
+}
+
+static int do_bright(struct cmd_tbl *cmdtp, int flag, int argc,
+		     char *const argv[])
+{
+	u32 val;
+
+	if (argc < 2) {
+		printf("brightness %u/255 (raw %u/4095)\n",
+		       mt6765_brightness * 255 / 0xfff, mt6765_brightness);
+		return 0;
+	}
+	val = simple_strtoul(argv[1], NULL, 0);
+	if (val > 255)
+		val = 255;
+	mt6765_set_brightness(val * 0xfff / 255);
+	return 0;
+}
+
+U_BOOT_CMD(bright, 2, 1, do_bright, "set HX83102D panel brightness", "[0-255]");
+
 static int mt6765_dsi_probe(struct udevice *dev)
 {
 	struct video_priv *uc_priv = dev_get_uclass_priv(dev);
@@ -376,8 +497,8 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	uc_priv->bpix = VIDEO_BPP32;
 
 	/* Clear the framebuffer to black and keep it flushed for RDMA DMA */
-	memset((void *)(uintptr_t)FB_BASE, 0, FB_SIZE);
-	flush_dcache_range(FB_BASE, FB_BASE + FB_SIZE);
+	memset((void *)(uintptr_t)fb_base, 0, fb_size);
+	flush_dcache_range(fb_base, fb_base + fb_size);
 	video_set_flush_dcache(dev, true);
 
 	mt6765_gpio_out(45, 0);
@@ -435,27 +556,7 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	writel(0x0b, A(DSI + 0x08)); /* INTEN */
 
 	/* Lane ready / ULPS leave */
-	dsi_mask(0x10, BIT(2), BIT(2));
-	dsi_mask(0x10, 0, BIT(2));
-	writel(~(u32)BIT(6), A(DSI + 0x0c));
-	dsi_mask(0x108, BIT(3), BIT(3));
-	dsi_mask(0x08, BIT(6), BIT(6));
-	dsi_mask(0x18, 0x1c, 0x3c);
-	dsi_mask(0x14, BIT(20), BIT(20));
-	writel(0x55, A(DSI + 0xa0));
-	dsi_mask(0x00, BIT(2), BIT(2));
-	for (i = 0; i < 200000; i++) {
-		if (readl(A(DSI + 0x0c)) & BIT(6))
-			break;
-		udelay(10);
-	}
-	dsi_mask(0x08, 0, BIT(6));
-	dsi_mask(0x00, 0, BIT(2));
-	dsi_mask(0x14, 0, BIT(20));
-	writel(~(u32)BIT(6), A(DSI + 0x0c));
-	dsi_mask(0x10, BIT(0), BIT(0));
-	dsi_mask(0x10, 0, BIT(0));
-	dsi_mask(0x104, 0, BIT(0));
+	mt6765_lane_ready();
 
 	panel_init();
 
@@ -502,7 +603,7 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	writel(0, A(RDMA0 + 0xb0));
 	/* memory-mode layer config */
 	writel(0x20, A(RDMA0 + 0x24));
-	writel(FB_BASE, A(RDMA0 + 0xf00));
+	writel(fb_base, A(RDMA0 + 0xf00));
 	writel(FB_WIDTH * 4, A(RDMA0 + 0x2c));
 	writel(0x18, A(RDMA0 + 0x00));
 	writel(readl(A(RDMA0 + 0x10)) | BIT(1), A(RDMA0 + 0x10));
@@ -513,6 +614,7 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	dsi_mask(0x104, BIT(0), BIT(0));
 	writel(0, A(DSI + 0x00));
 	writel(1, A(DSI + 0x00));
+	mt6765_video_on = true;
 
 	return 0;
 }
@@ -521,8 +623,9 @@ static int mt6765_dsi_bind(struct udevice *dev)
 {
 	struct video_uc_plat *plat = dev_get_uclass_plat(dev);
 
-	plat->base = FB_BASE;
-	plat->size = FB_SIZE;
+	mt6765_fb_from_dt();
+	plat->base = fb_base;
+	plat->size = fb_size;
 
 	return 0;
 }

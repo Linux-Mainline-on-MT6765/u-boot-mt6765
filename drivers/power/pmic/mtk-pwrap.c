@@ -7,6 +7,9 @@
  */
 
 #include <asm/io.h>
+#include <asm/system.h>
+#include <command.h>
+#include <linux/arm-smccc.h>
 #include <clk.h>
 #include <dm.h>
 #include <dm/device_compat.h>
@@ -17,6 +20,7 @@
 #include <power/mt6358.h>
 #include <power/mt6359.h>
 #include <time.h>
+#include <linux/delay.h>
 
 static const struct pmic_child_info mt6357_pmic_children_info[] = {
 	{ .prefix = "buck", .driver = MT6357_REGULATOR_DRIVER },
@@ -34,6 +38,11 @@ static const struct pmic_child_info mt6359_pmic_children_info[] = {
 	{ .prefix = "ldo", .driver = MT6359_REGULATOR_DRIVER },
 	{ }
 };
+
+/* MT6357 RTC poweroff registers (from kernel mfd/mt6357/registers.h) */
+#define MT6357_RTC_BBPU			0x0588
+#define MT6357_RTC_WRTGR		0x05c2
+#define MT6357_RTC_BBPU_KEY		(0x43 << 8)
 
 /* macro for wrapper status */
 #define PWRAP_GET_WACS_RDATA		GENMASK(15, 0)
@@ -838,6 +847,7 @@ static int mtk_pwrap_probe(struct udevice *dev)
 
 	pmic_priv->trans_len = 2;
 
+
 	ret = pwrap_read(wrp, 0x000a, &chip_code);
 	if (ret)
 		dev_warn(dev, "failed to read PMIC chip code: %d\n", ret);
@@ -961,6 +971,77 @@ static const struct udevice_id mtk_pwrap_ids[] = {
 	{ .compatible = "mediatek,mt8366-pwrap", .data = (ulong)&pwrap_mt8195 },
 	{ }
 };
+
+
+int mtk_pm_poweroff(void)
+{
+	struct udevice *dev;
+	u32 val = 0;
+	int ret, i;
+
+	ret = uclass_get_device(UCLASS_PMIC, 0, &dev);
+	if (ret) {
+		printf("poweroff: no PMIC (%d)\n", ret);
+		return ret;
+	}
+
+	puts("poweroff ...\n");
+	mdelay(100);
+
+	/* Stock LK rtc_bbpu_power_down sequence (MT6357) */
+	val = pmic_reg_read(dev, MT6357_RTC_BBPU);
+	printf("poweroff: BBPU before=0x%04x\n", val);
+	val = pmic_reg_read(dev, 0x5a0);
+	if (val >= 0) {
+		pmic_reg_write(dev, 0x5a0, val & ~0x140);
+		pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+		mdelay(20);
+	}
+	pmic_reg_write(dev, 0x5bc, 0x586a);
+	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+	mdelay(20);
+	pmic_reg_write(dev, 0x5bc, 0x9136);
+	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+	mdelay(20);
+
+	pmic_reg_write(dev, MT6357_RTC_BBPU, 0x4303);
+	pmic_reg_write(dev, 0x590, 0x10);
+	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+	for (i = 0; i < 100; i++) {
+		mdelay(10);
+		val = pmic_reg_read(dev, MT6357_RTC_BBPU);
+		if (val >= 0 && !(val & BIT(1)))
+			break;
+	}
+	printf("poweroff: BBPU wait=0x%04x\n", val);
+	pmic_reg_write(dev, MT6357_RTC_BBPU, val | 0x4320);
+	pmic_reg_write(dev, MT6357_RTC_WRTGR, 1);
+	mdelay(1000);
+	val = pmic_reg_read(dev, MT6357_RTC_BBPU);
+	printf("poweroff: BBPU later=0x%04x\n", val);
+	return 0;
+}
+
+#if IS_ENABLED(CONFIG_BOARD_LATE_INIT) || 1
+static int do_mt6357_poweroff(struct cmd_tbl *cmdtp, int flag, int argc,
+		     char *const argv[])
+{
+	if (mtk_pm_poweroff()) {
+		printf("poweroff: MT6357 RTC write failed\n");
+		return CMD_RET_FAILURE;
+	}
+
+	mdelay(2000);
+	printf("poweroff: PMIC did not shut down\n");
+	return CMD_RET_FAILURE;
+}
+
+U_BOOT_CMD(
+	poweroff, 1, 0, do_mt6357_poweroff,
+	"Perform POWEROFF via MT6357 PMIC",
+	""
+);
+#endif
 
 U_BOOT_DRIVER(mtk_pwrap) = {
 	.name	   = "mtk_pwrap",
