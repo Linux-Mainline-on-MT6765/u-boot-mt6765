@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (c) 2026 knukima <knukima@proton.me>
+
+/dts-v1/;
+
+#include "mt6765.dtsi"
+
+/ {
+	model = "realme-rmx2180";
+	compatible = "realme,rmx2180", "mediatek,mt6765", "mediatek,mt6762";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x3ba10000>,
+		      <0x7be8e000 0x44172000>;
+	};
+
+		reserved-memory {
+			#address-cells = <1>;
+			#size-cells = <1>;
+			ranges;
+
+			framebuffer@7ba10000 {
+				reg = <0x7ba10000 0x47e000>;
+				no-map;
+			};
+		};
+
+		dsi@14014000 {
+			compatible = "mediatek,mt6765-dsi";
+			reg = <0x14014000 0x1000>;
+			status = "okay";
+		};
+	};
+
+&uart0 {
+	current-speed = <921600>;
+	status = "okay";
+};
+
+&usb0 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	status = "okay";
+};
+
+&mmc0 {
+	bus-width = <8>;
+	cap-mmc-highspeed;
+	non-removable;
+	status = "okay";
+};
+
+&mmc1 {
+	bus-width = <4>;
+	cap-sd-highspeed;
+	max-frequency = <50000000>;
+	broken-cd;
+	status = "okay";
+};
