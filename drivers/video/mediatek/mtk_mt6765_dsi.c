@@ -7,6 +7,7 @@
 
 #include <asm/global_data.h>
 #include <asm/io.h>
+#include <command.h>
 #include <cpu_func.h>
 #include <dm.h>
 #include <linux/bitops.h>
@@ -363,6 +364,90 @@ static int panel_init(void)
 	return 0;
 }
 
+static bool mt6765_video_on;
+static u32 mt6765_brightness = 0xfff;
+
+static void mt6765_lane_ready(void)
+{
+	u32 i;
+
+	dsi_mask(0x10, BIT(2), BIT(2));
+	dsi_mask(0x10, 0, BIT(2));
+	writel(~(u32)BIT(6), A(DSI + 0x0c));
+	dsi_mask(0x108, BIT(3), BIT(3));
+	dsi_mask(0x08, BIT(6), BIT(6));
+	dsi_mask(0x18, 0x1c, 0x3c);
+	dsi_mask(0x14, BIT(20), BIT(20));
+	writel(0x55, A(DSI + 0xa0));
+	dsi_mask(0x00, BIT(2), BIT(2));
+	for (i = 0; i < 200000; i++) {
+		if (readl(A(DSI + 0x0c)) & BIT(6))
+			break;
+		udelay(10);
+	}
+	dsi_mask(0x08, 0, BIT(6));
+	dsi_mask(0x00, 0, BIT(2));
+	dsi_mask(0x14, 0, BIT(20));
+	writel(~(u32)BIT(6), A(DSI + 0x0c));
+	dsi_mask(0x10, BIT(0), BIT(0));
+	dsi_mask(0x10, 0, BIT(0));
+	dsi_mask(0x104, 0, BIT(0));
+}
+
+static int mt6765_set_brightness(u32 val)
+{
+	u8 b[3];
+	u32 i;
+
+	if (val > 0xfff)
+		val = 0xfff;
+	b[0] = 0x51;
+	b[1] = (val >> 8) & 0x0f;
+	b[2] = val & 0xff;
+	mt6765_brightness = val;
+
+	if (!mt6765_video_on)
+		return dsi_send(b, sizeof(b), false);
+
+	/* Stop video, switch to command mode and wait for VM_DONE */
+	writel(0, A(DSI + 0x00));
+	writel(~(u32)BIT(3), A(DSI + 0x0c));
+	dsi_mask(0x14, 0, 0x3);
+	for (i = 0; i < 50000; i++) {
+		if (readl(A(DSI + 0x0c)) & BIT(3))
+			break;
+		udelay(10);
+	}
+	mt6765_lane_ready();
+	dsi_send(b, sizeof(b), false);
+
+	/* Restart sync-pulse video stream */
+	dsi_mask(0x104, BIT(0), BIT(0));
+	dsi_mask(0x14, 1, 0x3);
+	writel(0, A(DSI + 0x00));
+	writel(1, A(DSI + 0x00));
+	return 0;
+}
+
+static int do_bright(struct cmd_tbl *cmdtp, int flag, int argc,
+		     char *const argv[])
+{
+	u32 val;
+
+	if (argc < 2) {
+		printf("brightness %u/255 (raw %u/4095)\n",
+		       mt6765_brightness * 255 / 0xfff, mt6765_brightness);
+		return 0;
+	}
+	val = simple_strtoul(argv[1], NULL, 0);
+	if (val > 255)
+		val = 255;
+	mt6765_set_brightness(val * 0xfff / 255);
+	return 0;
+}
+
+U_BOOT_CMD(bright, 2, 1, do_bright, "set HX83102D panel brightness", "[0-255]");
+
 static int mt6765_dsi_probe(struct udevice *dev)
 {
 	struct video_priv *uc_priv = dev_get_uclass_priv(dev);
@@ -435,27 +520,7 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	writel(0x0b, A(DSI + 0x08)); /* INTEN */
 
 	/* Lane ready / ULPS leave */
-	dsi_mask(0x10, BIT(2), BIT(2));
-	dsi_mask(0x10, 0, BIT(2));
-	writel(~(u32)BIT(6), A(DSI + 0x0c));
-	dsi_mask(0x108, BIT(3), BIT(3));
-	dsi_mask(0x08, BIT(6), BIT(6));
-	dsi_mask(0x18, 0x1c, 0x3c);
-	dsi_mask(0x14, BIT(20), BIT(20));
-	writel(0x55, A(DSI + 0xa0));
-	dsi_mask(0x00, BIT(2), BIT(2));
-	for (i = 0; i < 200000; i++) {
-		if (readl(A(DSI + 0x0c)) & BIT(6))
-			break;
-		udelay(10);
-	}
-	dsi_mask(0x08, 0, BIT(6));
-	dsi_mask(0x00, 0, BIT(2));
-	dsi_mask(0x14, 0, BIT(20));
-	writel(~(u32)BIT(6), A(DSI + 0x0c));
-	dsi_mask(0x10, BIT(0), BIT(0));
-	dsi_mask(0x10, 0, BIT(0));
-	dsi_mask(0x104, 0, BIT(0));
+	mt6765_lane_ready();
 
 	panel_init();
 
@@ -513,6 +578,7 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	dsi_mask(0x104, BIT(0), BIT(0));
 	writel(0, A(DSI + 0x00));
 	writel(1, A(DSI + 0x00));
+	mt6765_video_on = true;
 
 	return 0;
 }
