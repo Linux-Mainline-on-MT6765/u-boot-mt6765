@@ -665,9 +665,16 @@ static int sleep_thread(struct fsg_common *common)
 			if (common->eject)
 				return -EPIPE;
 
-			/* Handle CTRL+C */
+			/* Handle abort key */
+#if IS_ENABLED(CONFIG_CMD_UMS_ABORT_KEYED)
+			if (tstc()) {
+				getchar();
+				return -EPIPE;
+			}
+#else
 			if (ctrlc())
 				return -EPIPE;
+#endif
 
 			/* Check cable connection */
 			if (!g_dnl_board_usb_cable_connected())

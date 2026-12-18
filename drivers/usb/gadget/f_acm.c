@@ -567,6 +567,10 @@ static int acm_stdio_tstc(struct stdio_dev *dev)
 {
 	struct f_acm *f_acm = stdio_to_acm(dev);
 
+	/* Console may be stopped while UMS/fastboot owns the UDC */
+	if (!f_acm)
+		return 0;
+
 	dm_usb_gadget_handle_interrupts(f_acm->udc);
 
 	return (f_acm->rx_buf.size > 0);
@@ -590,6 +594,9 @@ static void acm_stdio_putc(struct stdio_dev *dev, const char c)
 {
 	struct f_acm *f_acm = stdio_to_acm(dev);
 
+	if (!f_acm)
+		return;
+
 	if (c == '\n')
 		buf_push(&f_acm->tx_buf, "\r", 1);
 
@@ -604,6 +611,9 @@ static void acm_stdio_putc(struct stdio_dev *dev, const char c)
 static void acm_stdio_puts(struct stdio_dev *dev, const char *str)
 {
 	struct f_acm *f_acm = stdio_to_acm(dev);
+
+	if (!f_acm)
+		return;
 
 	while (*str) {
 		if (*str == '\n')
