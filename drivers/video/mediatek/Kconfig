@@ -79,3 +79,12 @@ config VIDEO_MEDIATEK_HDMI
 	  connected display, selects its preferred mode and drives the
 	  vdosys1 display pipeline (MDP RDMA, padding, merge, ETHDR
 	  mixer, DPI) to scan out the U-Boot framebuffer over HDMI.
+
+config VIDEO_MTK_MT6765_DSI
+	bool "Minimal MT6765 DSI panel driver (RMX2180 HX83102D)"
+	depends on VIDEO && ARCH_MEDIATEK
+	help
+	  Self-contained display driver for MediaTek MT6765: powers the DIS
+	  domain, drives RDMA0 in standalone memory mode into DSI0 with the
+	  MT6765 MIPI D-PHY and initializes a Himax HX83102D panel
+	  (720x1600, 3 lanes, RGB888, sync-pulse video mode).

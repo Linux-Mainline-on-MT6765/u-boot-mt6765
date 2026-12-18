@@ -30,3 +30,5 @@ obj-$(CONFIG_VIDEO_MEDIATEK_HDMI) += \
 	mtk_ethdr.o \
 	mtk_hdmi.o \
 	mtk_mdp_rdma.o
+
+obj-$(CONFIG_VIDEO_MTK_MT6765_DSI) += mtk_mt6765_dsi.o
