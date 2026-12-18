@@ -2,6 +2,7 @@
 // Copyright (C) 2026 knukima <knukima@proton.me>
 
 #include <dm.h>
+#include <dm/device.h>
 #include <input.h>
 #include <keyboard.h>
 #include <log.h>
@@ -16,6 +17,13 @@
 #define KPD_BASE		0x10010000UL
 #define KP_MEM1			(KPD_BASE + 0x0004)
 
+/* RMX2180: vol-down is PIO GPIO94 (active low), vol-up is PMIC HOMEKEY */
+#define PIO_BASE		0x10005000UL
+#define GPIO94_DIR		(PIO_BASE + 0x10 * (94 / 32))
+#define GPIO94_DIN		(PIO_BASE + 0x200 + 0x10 * (94 / 32))
+#define GPIO94_BIT		BIT(94 % 32)
+#define MT6357_TOPSTATUS_HOMEKEY_MASK	0x0008
+
 #define GPIO_MODE11		0x100053b0UL
 #define GPIO94_MODE_MASK	GENMASK(27, 24)
 #define GPIO94_MODE_KPCOL1	BIT(24)
@@ -27,6 +35,7 @@
 
 struct mt6765_keypad_priv {
 	struct udevice *pmic;
+	bool rmx2180;
 	bool vol_up_pressed;
 	bool vol_down_pressed;
 	bool both_pressed;
@@ -48,18 +57,35 @@ static bool mt6765_keypad_power_pressed(struct mt6765_keypad_priv *priv)
 	return !(val & MT6357_TOPSTATUS_PWRKEY_MASK);
 }
 
-static void mt6765_keypad_scan(bool *vol_up, bool *vol_down)
+static void mt6765_keypad_scan(struct mt6765_keypad_priv *priv,
+			       bool *vol_up, bool *vol_down)
 {
+	if (priv->rmx2180) {
+		int val = priv->pmic ?
+			pmic_reg_read(priv->pmic, MT6357_TOPSTATUS) : -1;
+		u32 din = readl((void *)GPIO94_DIN);
+
+		*vol_up = val >= 0 && !(val & MT6357_TOPSTATUS_HOMEKEY_MASK);
+		*vol_down = !(din & GPIO94_BIT);
+		return;
+	}
+
 	u16 reg = readw((void *)KP_MEM1);
 
 	*vol_up = !(reg & BIT(0));
 	*vol_down = !(reg & BIT(1));
 }
 
-static void mt6765_keypad_pinmux(void)
+static void mt6765_keypad_pinmux(struct mt6765_keypad_priv *priv)
 {
-	clrsetbits_le32((void *)GPIO_MODE11, GPIO94_MODE_MASK,
-			GPIO94_MODE_KPCOL1);
+	if (priv->rmx2180) {
+		/* GPIO94 as plain GPIO input for volume-down */
+		clrsetbits_le32((void *)GPIO94_DIR, GPIO94_BIT, 0);
+		clrsetbits_le32((void *)GPIO_MODE11, GPIO94_MODE_MASK, 0);
+	} else {
+		clrsetbits_le32((void *)GPIO_MODE11, GPIO94_MODE_MASK,
+				GPIO94_MODE_KPCOL1);
+	}
 	writel(BIT(18), (void *)IOCFG_IES_SET);	/* input enable */
 	writel(BIT(1), (void *)IOCFG_PUPD_CLR);	/* pull-up */
 	writel(BIT(1), (void *)IOCFG_R0_SET);	/* enable resistor */
@@ -70,7 +96,7 @@ static int mt6765_keypad_read_keys(struct input_config *input)
 	struct mt6765_keypad_priv *priv = dev_get_priv(input->dev);
 	bool vol_up, vol_down, pwr;
 
-	mt6765_keypad_scan(&vol_up, &vol_down);
+	mt6765_keypad_scan(priv, &vol_up, &vol_down);
 	pwr = mt6765_keypad_power_pressed(priv);
 
 	if (pwr != priv->pwr_pressed) {
@@ -89,7 +115,7 @@ static int mt6765_keypad_read_keys(struct input_config *input)
 		bool first_up = vol_up, first_down = vol_down;
 
 		mdelay(KPD_COMBO_DELAY_MS);
-		mt6765_keypad_scan(&vol_up, &vol_down);
+		mt6765_keypad_scan(priv, &vol_up, &vol_down);
 
 		if (!vol_up && !vol_down) {
 			int key = first_up ? KEY_UP : KEY_DOWN;
@@ -143,6 +169,8 @@ static int mt6765_keypad_probe(struct udevice *dev)
 	struct input_config *input = &uc_priv->input;
 	int ret;
 
+	priv->rmx2180 = of_machine_is_compatible("realme,rmx2180");
+
 	ret = uclass_get_device(UCLASS_PMIC, 0, &priv->pmic);
 	if (ret) {
 		log_warning("%s: PMIC not found, power key disabled\n",
@@ -150,7 +178,7 @@ static int mt6765_keypad_probe(struct udevice *dev)
 		priv->pmic = NULL;
 	}
 
-	mt6765_keypad_pinmux();
+	mt6765_keypad_pinmux(priv);
 
 	input_init(input, false);
 	input_add_tables(input, false);
