@@ -215,10 +215,10 @@
 		};
 
 		mmc1: mmc@11240000 {
-			compatible = "mediatek,mt8183-mmc";
+			compatible = "mediatek,mt6765-mmc", "mediatek,mt8183-mmc";
 			reg = <0x11240000 0x1000>,
 			      <0x11c90000 0x1000>;
-			clocks = <&clk200m>, <&clk26m>;
+			clocks = <&clk26m>, <&clk26m>;
 			clock-names = "source", "hclk";
 			status = "disabled";
 		};

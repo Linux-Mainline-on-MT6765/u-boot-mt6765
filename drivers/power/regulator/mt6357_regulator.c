@@ -180,10 +180,15 @@ static int mt6357_get_enable(struct udevice *dev)
 static int mt6357_set_enable(struct udevice *dev, bool enable)
 {
 	struct mt6357_regulator_info *info = dev_get_priv(dev);
+	int ret;
 
-	return pmic_clrsetbits(dev->parent, info->desc.enable_reg,
-			       info->desc.enable_mask,
-			       enable ? info->desc.enable_mask : 0);
+	ret = pmic_clrsetbits(dev->parent, info->desc.enable_reg,
+			      info->desc.enable_mask,
+			      enable ? info->desc.enable_mask : 0);
+	printf("%s: set_enable(%d) reg=%x ret=%d\n", info->desc.name, enable,
+	       info->desc.enable_reg, ret);
+
+	return ret;
 }
 
 static int mt6357_get_value(struct udevice *dev)

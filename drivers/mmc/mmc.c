@@ -2844,13 +2844,13 @@ static int mmc_power_init(struct mmc *mmc)
 
 	ret = device_get_supply_regulator(mmc->dev, "vmmc-supply",
 					  &mmc->vmmc_supply);
-	if (ret)
-		pr_debug("%s: No vmmc supply\n", mmc->dev->name);
+	printf("%s: vmmc supply ret=%d dev=%p\n", mmc->dev->name, ret,
+	       mmc->vmmc_supply);
 
 	ret = device_get_supply_regulator(mmc->dev, "vqmmc-supply",
 					  &mmc->vqmmc_supply);
-	if (ret)
-		pr_debug("%s: No vqmmc supply\n", mmc->dev->name);
+	printf("%s: vqmmc supply ret=%d dev=%p\n", mmc->dev->name, ret,
+	       mmc->vqmmc_supply);
 #endif
 #else /* !CONFIG_DM_MMC */
 	/*
@@ -2876,7 +2876,7 @@ static void mmc_set_initial_state(struct mmc *mmc)
 	if (err != 0)
 		err = mmc_set_signal_voltage(mmc, MMC_SIGNAL_VOLTAGE_180);
 	if (err != 0)
-		pr_warn("mmc: failed to set signal voltage\n");
+		printf("mmc: failed to set signal voltage\n");
 
 	mmc_select_mode(mmc, MMC_LEGACY);
 	mmc_set_bus_width(mmc, 1);
@@ -2920,7 +2920,7 @@ static int mmc_power_off(struct mmc *mmc)
 							  false);
 
 		if (ret && ret != -ENOSYS) {
-			pr_debug("Error disabling VMMC supply : %d\n", ret);
+			printf("Error disabling VMMC supply : %d\n", ret);
 			return ret;
 		}
 	}
@@ -2930,7 +2930,7 @@ static int mmc_power_off(struct mmc *mmc)
 							  false);
 
 		if (ret && ret != -ENOSYS) {
-			pr_debug("Error disabling VQMMC supply : %d\n", ret);
+			printf("Error disabling VQMMC supply : %d\n", ret);
 			return ret;
 		}
 	}
@@ -2977,8 +2977,10 @@ int mmc_get_op_cond(struct mmc *mmc, bool quiet)
 		return 0;
 
 	err = mmc_power_init(mmc);
-	if (err)
+	if (err) {
+		printf("%s: power_init err=%d\n", mmc->dev->name, err);
 		return err;
+	}
 
 #ifdef CONFIG_MMC_QUIRKS
 	mmc->quirks = MMC_QUIRK_RETRY_SET_BLOCKLEN |
@@ -2993,13 +2995,16 @@ int mmc_get_op_cond(struct mmc *mmc, bool quiet)
 		 * to use the UHS modes, because we wouldn't be able to
 		 * recover from an error during the UHS initialization.
 		 */
-		pr_debug("Unable to do a full power cycle. Disabling the UHS modes for safety\n");
+		printf("%s: power_cycle err=%d, trying power_on\n",
+		       mmc->dev->name, err);
 		uhs_en = false;
 		mmc->host_caps &= ~UHS_CAPS;
 		err = mmc_power_on(mmc);
 	}
-	if (err)
+	if (err) {
+		printf("%s: power_on err=%d\n", mmc->dev->name, err);
 		return err;
+	}
 
 #if CONFIG_IS_ENABLED(DM_MMC)
 	/*
@@ -3011,8 +3016,10 @@ int mmc_get_op_cond(struct mmc *mmc, bool quiet)
 	/* made sure it's not NULL earlier */
 	err = mmc->cfg->ops->init(mmc);
 #endif
-	if (err)
+	if (err) {
+		printf("%s: reinit err=%d\n", mmc->dev->name, err);
 		return err;
+	}
 	mmc->ddr_mode = 0;
 
 retry:
@@ -3023,17 +3030,22 @@ retry:
 	/* Reset the Card */
 	err = mmc_go_idle(mmc);
 
-	if (err)
+	if (err) {
+		printf("%s: go_idle(CMD0) err=%d\n", mmc->dev->name, err);
 		return err;
+	}
 
 	/* The internal partition reset to user partition(0) at every CMD0 */
 	mmc_get_blk_desc(mmc)->hwpart = 0;
 
 	/* Test for SD version 2 */
 	err = mmc_send_if_cond(mmc);
+	printf("%s: CMD8 err=%d\n", mmc->dev->name, err);
 
 	/* Now try to get the SD card's operating condition */
 	err = sd_send_op_cond(mmc, uhs_en);
+	printf("%s: sd_send_op_cond err=%d uhs=%d\n", mmc->dev->name, err,
+	       uhs_en);
 	if (err && uhs_en) {
 		uhs_en = false;
 		mmc_power_cycle(mmc);
@@ -3043,6 +3055,7 @@ retry:
 	/* If the command timed out, we check for an MMC card */
 	if (err == -ETIMEDOUT) {
 		err = mmc_send_op_cond(mmc);
+		printf("%s: mmc_send_op_cond err=%d\n", mmc->dev->name, err);
 
 		if (err) {
 #if !defined(CONFIG_XPL_BUILD) || defined(CONFIG_SPL_LIBCOMMON_SUPPORT)
@@ -3165,7 +3178,7 @@ int mmc_init(struct mmc *mmc)
 	if (!err)
 		err = mmc_complete_init(mmc);
 	if (err) {
-		pr_info("%s: %d, time %lu\n", __func__, err, get_timer(start));
+		printf("%s: %d, time %lu\n", __func__, err, get_timer(start));
 		return err;
 	}
 

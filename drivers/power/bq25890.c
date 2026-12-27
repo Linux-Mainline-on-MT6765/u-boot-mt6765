@@ -138,9 +138,17 @@ static int bq25890_adc_ready(struct udevice *dev)
 {
 	int reg2 = dm_i2c_reg_read(dev, BQ25890_REG_ADC_CFG);
 
-	/* Enable continuous ADC conversions so the next read is current. */
-	if (reg2 >= 0 && !(reg2 & BIT(6)))
-		dm_i2c_reg_write(dev, BQ25890_REG_ADC_CFG, reg2 | BIT(6));
+	/* Enable continuous conversions and kick a one-shot conversion so
+	 * the ADC result registers are fresh in both online and idle states.
+	 */
+	if (reg2 >= 0) {
+		if (!(reg2 & BIT(6)))
+			reg2 = dm_i2c_reg_write(dev, BQ25890_REG_ADC_CFG,
+						reg2 | BIT(6)) ? reg2 : (reg2 | BIT(6));
+		dm_i2c_reg_write(dev, BQ25890_REG_ADC_CFG,
+				 reg2 | BIT(6) | BIT(7));
+		mdelay(15);
+	}
 	return reg2;
 }
 
@@ -246,14 +254,26 @@ static int mt6357_bat_mv(int *mv, int *raw_out)
 }
 
 /*
- * MT6357 FGADC current: CUR_CON3 0x0d90 signed 16-bit, 314.331 uA/LSB
- * (10 mOhm shunt), positive = charging (kernel mt6357-battery.c).
+ * MT6357 FGADC: current registers CUR_CON0 0x0d8a / CUR_CON3 0x0d90
+ * signed 16-bit, 314.331 uA/LSB (10 mOhm shunt), positive = charging
+ * (same as kernel mt6357-battery.c).  Coulomb counter: CAR_CON0 0x0d12
+ * / CAR_CON1 0x0d14, 20-bit signed + sign bit, 11.176 uAh/LSB.
  */
-static int mt6357_fg_current_ma(int *ma)
+struct mt6357_fg_info {
+	int cur0_raw;
+	int cur3_raw;
+	int ma0;
+	int ma3;
+	int car0;
+	int car1;
+	int car_mah;
+};
+
+static int mt6357_fg_read(struct mt6357_fg_info *fg)
 {
 	struct udevice *pmic;
-	int con0, con1, val, ret;
-	s16 raw;
+	int con0, con1, v0, v3, c0, c1, ret;
+	s64 raw20, car_raw;
 
 	ret = uclass_get_device(UCLASS_PMIC, 0, &pmic);
 	if (ret)
@@ -273,11 +293,26 @@ static int mt6357_fg_current_ma(int *ma)
 		}
 		mdelay(50);
 	}
-	val = pmic_reg_read(pmic, 0x0d90);
-	if (val < 0)
-		return val;
-	raw = (s16)(val & 0xffff);
-	*ma = (int)(((s64)raw * 314331) / 1000000);
+	v0 = pmic_reg_read(pmic, 0x0d8a);
+	v3 = pmic_reg_read(pmic, 0x0d90);
+	c0 = pmic_reg_read(pmic, 0x0d12);
+	c1 = pmic_reg_read(pmic, 0x0d14);
+	if (v0 < 0 || v3 < 0 || c0 < 0 || c1 < 0)
+		return -EIO;
+
+	fg->cur0_raw = v0 & 0xffff;
+	fg->cur3_raw = v3 & 0xffff;
+	fg->ma0 = (int)(((s64)(s16)fg->cur0_raw * 314331) / 1000000);
+	fg->ma3 = (int)(((s64)(s16)fg->cur3_raw * 314331) / 1000000);
+	fg->car0 = c0 & 0xffff;
+	fg->car1 = c1 & 0xffff;
+	raw20 = ((fg->car0 >> 11) & 0x1f) | ((s64)(fg->car1 & 0x7fff) << 5);
+	if (fg->car1 & BIT(15))
+		car_raw = -(0x100000 - raw20);
+	else
+		car_raw = raw20;
+	/* 11.176 uAh/LSB -> mAh */
+	fg->car_mah = (int)((car_raw * 11176) / 1000000);
 	return 0;
 }
 #endif
@@ -287,8 +322,12 @@ static int bq25890_battery(struct udevice *dev)
 	int st = dm_i2c_reg_read(dev, BQ25890_REG_STATUS);
 	int flt = dm_i2c_reg_read(dev, BQ25890_REG_FAULT);
 	int reg0e, reg0f, reg11, reg12, reg13, reg03;
-	int bq_vbat, use_mv, soc = -1, soc_raw = -1, pmic_mv = -1;
-	int pmic_raw = -1, fg_ma = 0, fg_ok = -1, ocv_mv = 0, drop_mv = 0;
+	int bq_vbat, use_mv, soc = -1, soc_comp = -1, pmic_mv = -1;
+	int pmic_raw = -1, fg_ok = -1, ocv_mv = 0, drop_mv = 0;
+	int bq_ichg_ma;
+#if CONFIG_IS_ENABLED(DM_PMIC)
+	struct mt6357_fg_info fg = { 0 };
+#endif
 
 	bq25890_adc_ready(dev);
 	reg03 = dm_i2c_reg_read(dev, BQ25890_REG_CHG_CFG);
@@ -301,6 +340,7 @@ static int bq25890_battery(struct udevice *dev)
 		return CMD_RET_FAILURE;
 
 	bq_vbat = 2304 + (reg0e & 0x7f) * 20;
+	bq_ichg_ma = (reg12 & 0x7f) * 50;
 #if CONFIG_IS_ENABLED(DM_PMIC)
 	{
 		int mv, raw = -1, ret = mt6357_bat_mv(&mv, &raw);
@@ -310,7 +350,7 @@ static int bq25890_battery(struct udevice *dev)
 			pmic_raw = raw;
 		}
 	}
-	fg_ok = mt6357_fg_current_ma(&fg_ma);
+	fg_ok = mt6357_fg_read(&fg);
 #endif
 	if (pmic_mv > 2500) {
 		use_mv = pmic_mv;
@@ -321,28 +361,40 @@ static int bq25890_battery(struct udevice *dev)
 	} else {
 		use_mv = pmic_mv > 0 ? pmic_mv : bq_vbat;
 	}
-	soc_raw = soc;
+#if CONFIG_IS_ENABLED(DM_PMIC)
 	if (use_mv > 2500 && fg_ok == 0) {
-		/* OCV = VBAT - I*R, 135 mOhm kernel fallback */
-		drop_mv = (fg_ma * 135) / 1000;
+		/*
+		 * CUR_CON0 (0x0d8a) is the real current output (same register
+		 * as mainline mt6357-fuel-gauge.c); CUR_CON3 (0x0d90) is bogus
+		 * on this PMIC (reads +339 mA with no cable attached).
+		 * OCV = VBAT - I*R, 135 mOhm kernel fallback.
+		 */
+		drop_mv = (fg.ma0 * 135) / 1000;
 		ocv_mv = use_mv - drop_mv;
 		if (ocv_mv >= 2500 && ocv_mv <= 4500)
-			soc = bq_ocv_to_soc(ocv_mv);
+			soc_comp = bq_ocv_to_soc(ocv_mv);
 	}
+#endif
 
 	printf("battery: VBAT=%dmV VBUS=%dmV(%s,gd=%d) ICHG=%dmA VSYS=%dmV\n",
 	       pmic_mv > 2500 ? pmic_mv : bq_vbat,
 	       2600 + (reg11 & 0x7f) * 100,
 	       bq_vbus_names[(st >> 5) & 0x7], !!(reg11 & BIT(7)),
-	       (reg12 & 0x7f) * 50, 2304 + (reg0f & 0x7f) * 20);
+	       bq_ichg_ma, 2304 + (reg0f & 0x7f) * 20);
 	if (soc >= 0)
-		printf("  SOC=%d%% (OCV %d mV, I=%dmA%s)%s\n", soc,
-		       fg_ok == 0 && ocv_mv > 2500 ? ocv_mv : use_mv,
-		       fg_ok == 0 ? fg_ma : 0,
-		       fg_ok == 0 ? "" : " unavailable",
+		printf("  SOC=%d%% (OCV %d mV, uncompensated)%s\n", soc, use_mv,
 		       (st >> 3) & 0x3 ? ", charging" : "");
-	printf("  SOC_raw=%d%% (uncompensated %d mV) drop=%dmV FG_ok=%d\n",
-	       soc_raw, use_mv, drop_mv, fg_ok);
+	if (soc_comp >= 0)
+		printf("  SOC_comp=%d%% (OCV %d mV, FG CUR0 I=%dmA, drop=%dmV)\n",
+		       soc_comp, ocv_mv, fg.ma0, drop_mv);
+#if CONFIG_IS_ENABLED(DM_PMIC)
+	if (fg_ok == 0)
+		printf("  FG: CUR0=0x%04x(%dmA, used) CUR3=0x%04x(%dmA) CAR0=0x%04x CAR1=0x%04x -> %dmAh\n",
+		       fg.cur0_raw, fg.ma0, fg.cur3_raw, fg.ma3,
+		       fg.car0, fg.car1, fg.car_mah);
+	else
+		printf("  FG: unavailable (%d)\n", fg_ok);
+#endif
 	printf("  auxadc_raw=%d auxadc=%dmV bq_vbat=%dmV\n",
 	       pmic_raw, pmic_mv, bq_vbat);
 	printf("  charge=%s(%d) pg=%d REG0B=0x%02x CHG_EN=%d\n",

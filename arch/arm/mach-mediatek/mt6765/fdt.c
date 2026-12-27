@@ -65,23 +65,67 @@ static void rmx2180_append_bootargs(void *blob)
 	if (args && strstr(args, "nokaslr"))
 		return;
 
-	if (args && len > 0) {
-		if (len + (int)sizeof(RMX_EXTRA_ARGS) >= (int)sizeof(buf))
-			return;
-		snprintf(buf, sizeof(buf), "%.*s%s", len, args,
-			 RMX_EXTRA_ARGS);
-	} else {
-		snprintf(buf, sizeof(buf), "%s", RMX_EXTRA_ARGS + 1);
+	{
+		const char *extra = env_get("rmxkeep_psci") ?
+				    " nokaslr" : RMX_EXTRA_ARGS;
+
+		if (args && len > 0) {
+			if (len + (int)strlen(extra) + 1 >= (int)sizeof(buf))
+				return;
+			snprintf(buf, sizeof(buf), "%.*s%s", len, args, extra);
+		} else {
+			snprintf(buf, sizeof(buf), "%s", extra + 1);
+		}
 	}
 	fdt_setprop_string(blob, chosen, "bootargs", buf);
 }
 
-void rmx2180_fixup_fdt(void *blob)
+/* arch_fixup_fdt() adds a fresh /memory from gd->dram but leaves any
+ * memory@<addr> node from the input DTB untouched, so the kernel would see
+ * two memory nodes.  Drop the stale ones once /memory exists.
+ */
+static void rmx2180_dedupe_memory(void *blob)
 {
-	if (!blob || fdt_check_header(blob))
+	int root = fdt_path_offset(blob, "/");
+	int node;
+	bool has_memory = false;
+
+	if (root < 0)
 		return;
 
-	rmx2180_disable_psci(blob);
+	for (node = fdt_first_subnode(blob, root); node >= 0;
+	     node = fdt_next_subnode(blob, node)) {
+		if (!strcmp(fdt_get_name(blob, node, NULL), "memory")) {
+			has_memory = true;
+			break;
+		}
+	}
+	if (!has_memory)
+		return;
+
+	node = fdt_first_subnode(blob, root);
+	while (node >= 0) {
+		int next = fdt_next_subnode(blob, node);
+		const char *name = fdt_get_name(blob, node, NULL);
+
+		if (name && !strncmp(name, "memory@", 7))
+			fdt_del_node(blob, node);
+		node = next;
+	}
+}
+
+void rmx2180_fixup_fdt(void *blob)
+{
+	const char *no = env_get("rmxno_fixup");
+
+	if (!blob || fdt_check_header(blob))
+		return;
+	if (no && !strcmp(no, "1"))
+		return;
+
+	rmx2180_dedupe_memory(blob);
+	if (!env_get("rmxkeep_psci"))
+		rmx2180_disable_psci(blob);
 	rmx2180_append_bootargs(blob);
 	rmx2180_devinfo_fdt_fixup(blob);
 }
@@ -101,9 +145,18 @@ void board_prep_linux(struct bootm_headers *images)
 {
 	char *args = env_get("bootargs");
 	char buf[768];
+	const char *no = env_get("rmxno_fixup");
+
+	if (no && !strcmp(no, "1")) {
+		printf("rmx2180: FDT fixup skipped by env\n");
+		return;
+	}
 
 	if (args && !strstr(args, "nokaslr")) {
-		snprintf(buf, sizeof(buf), "%s%s", args, RMX_EXTRA_ARGS);
+		const char *extra = env_get("rmxkeep_psci") ?
+				    " nokaslr" : RMX_EXTRA_ARGS;
+
+		snprintf(buf, sizeof(buf), "%s%s", args, extra);
 		env_set("bootargs", buf);
 	}
 

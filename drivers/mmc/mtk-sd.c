@@ -10,6 +10,7 @@
 #include <cpu_func.h>
 #include <dm.h>
 #include <mmc.h>
+#include <power/regulator.h>
 #include <errno.h>
 #include <malloc.h>
 #include <mapmem.h>
@@ -374,6 +375,7 @@ struct msdc_host {
 	uint last_data_write;
 
 	enum bus_mode timing;
+	bool dbg_done;
 
 	struct msdc_tune_para def_tune_para;
 	struct msdc_tune_para saved_tune_para;
@@ -865,11 +867,21 @@ static int msdc_ops_send_cmd(struct udevice *dev, struct mmc_cmd *cmd,
 	int cmd_ret, data_ret;
 
 	cmd_ret = msdc_start_command(host, cmd, data);
+	if (cmd->cmdidx == MMC_CMD_GO_IDLE_STATE ||
+	    cmd->cmdidx == SD_CMD_SEND_IF_COND ||
+	    cmd->cmdidx == MMC_CMD_APP_CMD ||
+	    cmd->cmdidx == SD_CMD_APP_SEND_OP_COND ||
+	    cmd->cmdidx == MMC_CMD_SEND_OP_COND)
+		printf("%s: CMD%d arg=%08x ret=%d rsp0=%08x\n", dev->name,
+		       cmd->cmdidx, cmd->cmdarg, cmd_ret, cmd->response[0]);
 	if (cmd_ret &&
 	    !(cmd_ret == -EIO &&
 	    (cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK ||
-	    cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK_HS200)))
+	    cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK_HS200))) {
+		printf("%s: CMD%d failed: %d\n", dev->name, cmd->cmdidx,
+		       cmd_ret);
 		return cmd_ret;
+	}
 
 	if (data) {
 		data_ret = msdc_start_data(host, data);
@@ -1015,6 +1027,10 @@ static void msdc_set_mclk(struct udevice *dev,
 
 	readl_poll_timeout(&host->base->msdc_cfg, reg,
 			   reg & MSDC_CFG_CKSTB, 1000000);
+	printf("%s: mclk hz=%u sclk=%u mode=%u div=%u cfg=%08x ckstb=%d\n",
+	       dev->name, hz, sclk, mode, div,
+	       readl(&host->base->msdc_cfg),
+	       !!(readl(&host->base->msdc_cfg) & MSDC_CFG_CKSTB));
 
 	setbits_le32(&host->base->msdc_cfg, MSDC_CFG_CKPDN);
 	host->sclk = sclk;
@@ -1048,6 +1064,30 @@ static int msdc_ops_set_ios(struct udevice *dev)
 	struct mmc *mmc = &plat->mmc;
 	uint clock = mmc->clock;
 
+	/* The MTK glue does not switch vqmmc itself; do it here. */
+	if (!host->dbg_done) {
+		host->dbg_done = true;
+		printf("%s: supplies vmmc=%s vqmmc=%s sig=%u\n", dev->name,
+		       mmc->vmmc_supply ? "yes" : "no",
+		       mmc->vqmmc_supply ? "yes" : "no",
+		       mmc->signal_voltage);
+	}
+	if (mmc->vmmc_supply) {
+		int ret = regulator_set_value(mmc->vmmc_supply, 3300000);
+
+		if (ret)
+			printf("%s: vmmc 3300mV failed: %d\n", dev->name, ret);
+	}
+	if (mmc->vqmmc_supply) {
+		int uv = (mmc->signal_voltage == MMC_SIGNAL_VOLTAGE_180) ?
+			 1800000 : 3300000;
+		int ret = regulator_set_value(mmc->vqmmc_supply, uv);
+
+		if (ret)
+			printf("%s: vqmmc %duV failed: %d\n", dev->name, uv,
+			       ret);
+	}
+
 	msdc_set_buswidth(host, mmc->bus_width);
 
 	if (mmc->clk_disable)
@@ -1057,6 +1097,10 @@ static int msdc_ops_set_ios(struct udevice *dev)
 
 	if (host->mclk != clock || host->timing != mmc->selected_mode)
 		msdc_set_mclk(dev, host, mmc->selected_mode, clock);
+
+	printf("%s: set_ios clk=%u dis=%d w=%u sig=%u mode=%d\n", dev->name,
+	       clock, mmc->clk_disable, mmc->bus_width, mmc->signal_voltage,
+	       mmc->selected_mode);
 
 	return 0;
 }
@@ -1719,6 +1763,9 @@ static void msdc_init_hw(struct msdc_host *host)
 
 	host->def_tune_para.iocon = readl(&host->base->msdc_iocon);
 	host->def_tune_para.pad_tune = readl(&host->base->pad_tune);
+	printf("%s: init_hw cfg=%08x sdc=%08x inten=%08x\n", host->mmc->cfg->name,
+	       readl(&host->base->msdc_cfg), readl(&host->base->sdc_cfg),
+	       readl(&host->base->msdc_inten));
 }
 
 static void msdc_ungate_clock(struct msdc_host *host)
@@ -1764,12 +1811,19 @@ static int msdc_drv_probe(struct udevice *dev)
 	cfg->b_max = CONFIG_SYS_MMC_MAX_BLK_COUNT;
 	cfg->voltages = MMC_VDD_32_33 | MMC_VDD_33_34;
 
+	printf("%s: probe src_clk_freq=%u f_min=%u f_max=%u\n", dev->name,
+	       host->src_clk_freq, cfg->f_min, cfg->f_max);
+
 	host->mmc = &plat->mmc;
 	host->timeout_ns = 100000000;
 	host->timeout_clks = 3 * (1 << SCLK_CYCLES_SHIFT);
 
 #ifdef CONFIG_PINCTRL
-	pinctrl_select_state(dev, "default");
+	{
+		int pr = pinctrl_select_state(dev, "default");
+
+		printf("%s: pinctrl default -> %d\n", dev->name, pr);
+	}
 #endif
 
 	msdc_ungate_clock(host);
@@ -1968,6 +2022,17 @@ static const struct msdc_compatible mt8516_compat = {
 	.stop_clk_fix = true,
 };
 
+static const struct msdc_compatible mt6765_compat = {
+	.clk_div_bits = 12,
+	.pad_tune0 = true,
+	.async_fifo = true,
+	.data_tune = false,
+	.busy_check = true,
+	.stop_clk_fix = true,
+	.enhance_rx = true,
+	.use_dma_mode = true,
+};
+
 static const struct msdc_compatible mt8183_compat = {
 	.clk_div_bits = 12,
 	.pad_tune0 = true,
@@ -2001,6 +2066,7 @@ static const struct udevice_id msdc_ids[] = {
 	{ .compatible = "mediatek,mt7981-mmc", .data = (ulong)&mt7981_compat },
 	{ .compatible = "mediatek,mt8512-mmc", .data = (ulong)&mt8512_compat },
 	{ .compatible = "mediatek,mt8516-mmc", .data = (ulong)&mt8516_compat },
+	{ .compatible = "mediatek,mt6765-mmc", .data = (ulong)&mt6765_compat },
 	{ .compatible = "mediatek,mt8183-mmc", .data = (ulong)&mt8183_compat },
 	{ .compatible = "mediatek,mt8189-mmc", .data = (ulong)&mt8189_compat },
 	{}

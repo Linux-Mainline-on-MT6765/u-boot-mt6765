@@ -177,16 +177,21 @@ int pmic_clrsetbits(struct udevice *dev, uint reg, uint clr, uint set)
 	int ret;
 
 	if (priv->trans_len < 1 || priv->trans_len > sizeof(val)) {
-		debug("Wrong transmission size [%d]\n", priv->trans_len);
+		printf("pmic: Wrong transmission size [%d]\n", priv->trans_len);
 		return -EINVAL;
 	}
 
 	ret = pmic_read(dev, reg, (uint8_t *)&val, priv->trans_len);
-	if (ret < 0)
+	if (ret < 0) {
+		printf("pmic: clrsetbits read reg=%x failed: %d\n", reg, ret);
 		return ret;
+	}
 
 	val = (val & ~clr) | set;
-	return pmic_write(dev, reg, (uint8_t *)&val, priv->trans_len);
+	ret = pmic_write(dev, reg, (uint8_t *)&val, priv->trans_len);
+	if (ret)
+		printf("pmic: clrsetbits write reg=%x failed: %d\n", reg, ret);
+	return ret;
 }
 
 static int pmic_pre_probe(struct udevice *dev)

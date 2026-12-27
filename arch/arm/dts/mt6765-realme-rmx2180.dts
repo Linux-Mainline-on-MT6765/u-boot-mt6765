@@ -36,7 +36,7 @@
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x3ba10000>,
-		      <0x7be8e000 0x44172000>;
+		      <0x7be8e000 0xc4172000>;
 	};
 
 		reserved-memory {
@@ -88,7 +88,23 @@
 	status = "okay";
 };
 
+&main_pmic {
+	regulators {
+		ldo_vmc: ldo-vmc {
+			regulator-name = "vmc";
+		};
+
+		ldo_vmch: ldo-vmch {
+			regulator-name = "vmch";
+		};
+	};
+};
+
 &mmc1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc1_pins>;
+	vmmc-supply = <&ldo_vmch>;
+	vqmmc-supply = <&ldo_vmc>;
 	bus-width = <4>;
 	cap-sd-highspeed;
 	max-frequency = <50000000>;
@@ -100,6 +116,21 @@
 	i2c5_pins: i2c5-pins {
 		pins {
 			pinmux = <0x3001 0x3101>; /* GPIO48/49 func1 SCL5/SDA5 */
+		};
+	};
+
+	mmc1_pins: mmc1-pins {
+		pins-cmd-dat {
+			/* GPIO30 CMD, 31 DAT3, 32 DAT0, 33 DAT2, 34 DAT1, func 1 */
+			pinmux = <0x1e01 0x1f01 0x2001 0x2101 0x2201>;
+			input-enable;
+			bias-pull-up = <101>;
+		};
+
+		pins-clk {
+			/* GPIO29 CLK, func 1 */
+			pinmux = <0x1d01>;
+			bias-pull-down = <102>;
 		};
 	};
 };
