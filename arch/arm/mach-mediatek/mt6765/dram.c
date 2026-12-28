@@ -134,12 +134,15 @@ phys_size_t mt6765_dram_size(void)
 	return total ? total : MT6765_DRAM_SIZE;
 }
 
-/* Keep U-Boot relocation/malloc below 2 GiB: the top of the low 2 GiB holds
- * preloader/BL31 reservations (atf-log bff30000, atf-ramdump bff70000,
- * dramc-rk0 bffff000) that U-Boot must not overwrite while reserving FDT
- * entries for Linux.
+/* Keep U-Boot relocation/malloc away from all preloader/BL31 reservations.
+ * The top of the low 2 GiB is NOT free: tee-secmem 0x7fc00000..0x7fe00000,
+ * SSPM 0x7ff00000..0x7ffc0000, log_store 0x7ffc0000..0x80000000 (plus
+ * tee-reserved 0x7ca00000..0x7fc00000 and the framebuffer 0x7ba10000..
+ * 0x7be8e000).  The top of the free mblock is 0xbff30000 (above it are
+ * atf-log 0xbff30000, atf-ramdump 0xbff70000, dramc-rk0 0xbffff000).
+ * Relocate in the middle of the free region 0x80000000..0xbff30000 instead.
  */
 phys_size_t board_get_usable_ram_top(phys_size_t total_size)
 {
-	return MT6765_DRAM_BASE + 0x40000000ULL; /* 0x80000000 */
+	return 0xb0000000ULL;
 }
