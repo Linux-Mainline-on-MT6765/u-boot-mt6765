@@ -23,7 +23,7 @@ struct mtk_dsi_cmd {
 
 /* One GPIO / delay step of a panel power or reset sequence. */
 struct mtk_panel_gpio_step {
-	s8 gpio;		/* -1: only delay */
+	s16 gpio;		/* -1: only delay; MT6765 GPIOs go up to ~190 */
 	u8 level;
 	u16 delay_ms;
 };
@@ -60,7 +60,7 @@ struct mt6765_panel_desc {
 	u32 phy_timecon[4];
 
 	/* GPIOs driven low before the display domain is powered up */
-	const s8 *reset_gpios;
+	const s16 *reset_gpios;
 	u8 reset_gpio_count;
 
 	/* Panel power-on / reset sequence */

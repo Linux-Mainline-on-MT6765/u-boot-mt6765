@@ -26,7 +26,7 @@ static const u8 hx83102d_d8_12[13] = { 0xd8 };
 static const u8 hx83102d_d8_24[25] = { 0xd8 };
 static const u8 hx83102d_d8_36[37] = { 0xd8 };
 
-static const s8 hx83102d_reset_gpios[] = { 45, 150, 151 };
+static const s16 hx83102d_reset_gpios[] = { 45, 150, 151 };
 
 static const struct mtk_panel_gpio_step hx83102d_power_seq[] = {
 	{ .gpio = 45,  .level = 0, .delay_ms = 1 },
