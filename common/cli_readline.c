@@ -20,6 +20,10 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+#if !defined(CONFIG_XPL_BUILD) && CONFIG_IS_ENABLED(CMD_BOOTMENU)
+int bootmenu_run_interactive(void);
+#endif
+
 static const char erase_seq[] = "\b \b";	/* erase sequence */
 static const char   tab_seq[] = "        ";	/* used to expand TABs */
 
@@ -490,6 +494,19 @@ static int cread_line(const char *const prompt, char *buf, unsigned int *len,
 			ichar = getcmd_getch();
 			ichar = cli_ch_process(cch, ichar);
 		}
+
+#if !defined(CONFIG_XPL_BUILD) && CONFIG_IS_ENABLED(CMD_BOOTMENU)
+		/*
+		 * RMX2180 has no USB keyboard: pressing the volume-up key
+		 * (up arrow, ^P) on an empty shell prompt reopens the boot
+		 * menu instead of recalling an empty history entry.
+		 */
+		if (ichar == CTL_CH('p') && !cls->eol_num) {
+			bootmenu_run_interactive();
+			puts(cls->prompt);
+			continue;
+		}
+#endif
 
 		ret = cread_line_process_ch(cls, ichar);
 		if (ret == -EINTR)

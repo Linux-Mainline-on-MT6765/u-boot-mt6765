@@ -708,17 +708,15 @@ int do_bootmenu(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	return 0;
 }
 
+/* Reopen the interactive boot menu (used by the shell's Up-arrow hook). */
+int bootmenu_run_interactive(void)
+{
+	return bootmenu_show(0, -1);
+}
+
 U_BOOT_CMD(
 	bootmenu, 2, 1, do_bootmenu,
 	"ANSI terminal bootmenu",
-	"[-e] [delay]\n"
-	"-e    - show UEFI entries\n"
-	"delay - show ANSI terminal bootmenu with autoboot delay"
-);
-
-U_BOOT_CMD(
-	menu, 2, 1, do_bootmenu,
-	"return to the ANSI terminal bootmenu",
 	"[-e] [delay]\n"
 	"-e    - show UEFI entries\n"
 	"delay - show ANSI terminal bootmenu with autoboot delay"
