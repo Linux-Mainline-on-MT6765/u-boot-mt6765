@@ -53,7 +53,14 @@
 		dsi@14014000 {
 			compatible = "mediatek,mt6765-dsi";
 			reg = <0x14014000 0x1000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
 			status = "okay";
+
+			panel@0 {
+				compatible = "realme,rmx2180-hx83102d";
+				reg = <0>;
+			};
 		};
 
 		/* i2c5: bus 0 (aliased) - BQ25890 charger at 0x6a */

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
- * Minimal self-contained display driver for MediaTek MT6765:
- * RDMA0 standalone memory mode -> MMSYS -> DSI0 -> MIPI D-PHY ->
- * Himax HX83102D panel (720x1600, 3 lanes, RGB888, sync-pulse video mode).
+ * MediaTek MT6765 display driver:
+ * RDMA0 standalone memory mode -> MMSYS -> DSI0 -> MIPI D-PHY -> panel.
+ *
+ * The host/RDMA/D-PHY/DSI setup is panel-agnostic and driven by a
+ * struct mt6765_panel_desc (see mtk_mt6765_panel.h and mtk_mt6765_panels.c):
+ * geometry, lane count, video timing, D-PHY timing, reset/power sequence,
+ * DCS init commands and backlight parameters all come from the descriptor
+ * matching the panel subnode of the DSI device tree node.
  * Framebuffer memory is taken from the /reserved-memory framebuffer node.
  */
 
@@ -11,12 +16,15 @@
 #include <command.h>
 #include <cpu_func.h>
 #include <dm.h>
+#include <dm/ofnode.h>
 #include <fdtdec.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <video.h>
+
+#include "mtk_mt6765_panel.h"
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -33,18 +41,24 @@ DECLARE_GLOBAL_DATA_PTR;
 #define PIO		0x10005000
 
 #define FB_BASE		0x7ba10000
-#define FB_WIDTH	720
-#define FB_HEIGHT	1600
-#define FB_SIZE		(FB_WIDTH * FB_HEIGHT * 4)
+
+/* Video mode / sync-pulse DSI constants */
+#define DSI_CMD_MODE		0
+#define DSI_SYNC_PULSE_MODE	1
+#define DSI_MEM_CONTI		0x3c
 
 static u32 fb_base = FB_BASE;
-static u32 fb_size = FB_SIZE;
+static u32 fb_size;
+static const struct mt6765_panel_desc *panel;
+static u32 mt6765_brightness;
+static bool mt6765_video_on;
 
-static void mt6765_fb_from_dt(void)
+static void mt6765_fb_from_dt(const struct mt6765_panel_desc *p)
 {
 	const void *blob = gd->fdt_blob;
 	int off, sub;
 
+	fb_size = (u32)p->width * p->height * 4;
 	if (!blob)
 		return;
 	off = fdt_path_offset(blob, "/reserved-memory");
@@ -186,9 +200,8 @@ static u32 mt6765_phy_pcw(u64 rate)
 	return (u32)(((rate * 4) << 24) / 26000000ULL);
 }
 
-static void mt6765_dphy_on(void)
+static void mt6765_dphy_on(u64 rate)
 {
-	u64 rate = 690920000ULL;
 	u32 i;
 	static const u32 swctl[5] = { 0x244, 0x444, 0x144, 0x544, 0x344 };
 
@@ -314,105 +327,46 @@ static int dsi_send(const u8 *buf, int len, bool hs)
 	return 0;
 }
 
-#define DCS(...) do { \
-	const u8 _s[] = { __VA_ARGS__ }; \
-	dsi_send(_s, sizeof(_s), false); \
-} while (0)
-
-static int panel_init(void)
+static void panel_power_on_seq(const struct mt6765_panel_desc *p)
 {
 	int i;
-	static const u8 z12[12] = { 0 };
-	static const u8 z24[24] = { 0 };
-	static const u8 z36[36] = { 0 };
 
-	mt6765_gpio_out(45, 0);
-	mdelay(1);
-	mdelay(4);
-	mt6765_gpio_out(150, 1);
-	mdelay(3);
-	mt6765_gpio_out(151, 1);
-	mdelay(10);
-	mt6765_gpio_out(45, 1);
-	mdelay(150);
+	for (i = 0; i < p->power_seq_count; i++) {
+		const struct mtk_panel_gpio_step *s = &p->power_seq[i];
 
-	DCS(0x51, 0x00, 0x00);
-	DCS(0x53, 0x2c);
-	DCS(0xbd, 0x00);
-	DCS(0x11);
-	mdelay(120);
+		if (s->gpio >= 0)
+			mt6765_gpio_out(s->gpio, s->level);
+		if (s->delay_ms)
+			mdelay(s->delay_ms);
+	}
+}
 
-	DCS(0xb9, 0x83, 0x10, 0x2d);
-	DCS(0xb1, 0x22, 0x44, 0x31, 0x31, 0x22, 0x34, 0x2f, 0x57, 0x0d, 0x0d, 0x0d);
-	DCS(0xb2, 0, 0, 6, 0x40, 0, 8, 0xbe, 0x37, 0, 0, 0, 1, 0x85, 0xe0);
-	DCS(0xb4, 0x58, 0x4f, 0x58, 0x4f, 0x58, 0x52, 0x58, 0x4f, 5, 0xff, 3, 3, 0, 0xff);
-	DCS(0xcc, 2);
-	DCS(0xd3, 0, 0, 1, 1, 0, 8, 0, 0x47, 0, 0x43, 0x33, 0x0b, 0x0b,
-	    0, 0, 0x32, 0x10, 7, 0, 7, 0x54, 0x15, 0xa8, 5, 0xa8);
-	DCS(0xd5, 0x18, 0x18, 0x18, 0x18, 0x3a, 0x3a, 0x18, 0x18, 0x20, 0x21,
-	    0x22, 0x23, 0x19, 0x19, 0x19, 0x19, 4, 5, 6, 7, 0, 1, 2, 3,
-	    0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
-	    0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18);
-	DCS(0xd6, 0x18, 0x18, 0x19, 0x19, 0x3a, 0x3a, 0x18, 0x18, 0x23, 0x22,
-	    0x21, 0x20, 0x18, 0x18, 0x19, 0x19, 3, 2, 1, 0, 7, 6, 5, 4,
-	    0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18,
-	    0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18);
-	DCS(0xe7, 0xff, 0x0f);
-	DCS(0xbd, 1);
-	DCS(0xe7, 1);
-	DCS(0xbd, 0);
-	DCS(0xd8, z36[0], z36[1], z36[2], z36[3], z36[4], z36[5], z36[6], z36[7], z36[8], z36[9], z36[10], z36[11], z36[12], z36[13], z36[14], z36[15], z36[16], z36[17], z36[18], z36[19], z36[20], z36[21], z36[22], z36[23], z36[24], z36[25], z36[26], z36[27], z36[28], z36[29], z36[30], z36[31], z36[32], z36[33], z36[34], z36[35]);
-	DCS(0xbd, 1);
-	DCS(0xd8, z36[0], z36[1], z36[2], z36[3], z36[4], z36[5], z36[6], z36[7], z36[8], z36[9], z36[10], z36[11], z36[12], z36[13], z36[14], z36[15], z36[16], z36[17], z36[18], z36[19], z36[20], z36[21], z36[22], z36[23], z36[24], z36[25], z36[26], z36[27], z36[28], z36[29], z36[30], z36[31], z36[32], z36[33], z36[34], z36[35]);
-	DCS(0xbd, 2);
-	DCS(0xd8, z12[0], z12[1], z12[2], z12[3], z12[4], z12[5], z12[6], z12[7], z12[8], z12[9], z12[10], z12[11]);
-	DCS(0xbd, 3);
-	DCS(0xd8, z24[0], z24[1], z24[2], z24[3], z24[4], z24[5], z24[6], z24[7], z24[8], z24[9], z24[10], z24[11], z24[12], z24[13], z24[14], z24[15], z24[16], z24[17], z24[18], z24[19], z24[20], z24[21], z24[22], z24[23]);
-	DCS(0xbd, 0);
-	DCS(0xe0, 0, 2, 7, 0x0c, 0x10, 0x15, 0x2a, 0x31, 0x3b, 0x3a, 0x5a,
-	    0x66, 0x72, 0x89, 0x8d, 0x9d, 0xa9, 0xc1, 0xc4, 0x62, 0x6b, 0x77, 0x7f,
-	    0, 2, 7, 0x0c, 0x10, 0x15, 0x2a, 0x31, 0x3b, 0x3a, 0x5a, 0x66, 0x72,
-	    0x89, 0x8d, 0x9d, 0xa9, 0xc1, 0xc4, 0x62, 0x6b, 0x77, 0x7f);
-	DCS(0xba, 0x71, 0x23, 0xa8, 0x93, 0xb2, 0xc0, 0xc0, 1, 0x10, 0, 0, 0,
-	    0x0d, 0x3d, 0x82, 0x77, 4, 1, 0);
-	DCS(0xbf, 0xfc, 0, 4, 0x9e, 0xf6, 0, 0x51);
-	DCS(0xcb, 0, 0x13, 0, 2, 0x58);
-	DCS(0xc0, 0x32, 0x32, 0, 0, 0x19, 0x21);
-	DCS(0xbd, 1);
-	DCS(0xcb, 1);
-	DCS(0xbd, 2);
-	DCS(0xb4, 0x42, 0, 0x33, 0, 0x33, 0x88, 0xb3, 0);
-	DCS(0xb1, 0x7f, 3, 0xf5);
-	DCS(0xbd, 0);
-	DCS(0xc1, 0);
+/* Run the panel init command list (each command followed by its delay). */
+static int panel_init(const struct mt6765_panel_desc *p)
+{
+	int i;
 
-	DCS(0x29);
-	mdelay(20);
-	DCS(0x35, 0);
-	DCS(0xc9, 0x44, 8, 0x54, 1);
-	DCS(0xe9, 0xd0);
-	DCS(0xe4, 0x0f, 0x1e, 0x50, 0x50, 0, 0, 5, 1, 0x14);
-	DCS(0xe9, 0x3f);
-	DCS(0x51, 0x0f, 0xff);
-	mdelay(20);
-	mdelay(130);
-	(void)i;
+	for (i = 0; i < p->init_seq_count; i++) {
+		const struct mtk_dsi_cmd *c = &p->init_seq[i];
+
+		if (c->len && c->data && dsi_send(c->data, c->len, false))
+			return -1;
+		if (c->delay_ms)
+			mdelay(c->delay_ms);
+	}
 	return 0;
 }
 
-static bool mt6765_video_on;
-static u32 mt6765_brightness = 0xfff;
-
-static void mt6765_lane_ready(void)
+static void mt6765_lane_ready(const struct mt6765_panel_desc *p)
 {
-	u32 i;
+	u32 i, lanes = ((1 << p->lanes) - 1) << 2;
 
 	dsi_mask(0x10, BIT(2), BIT(2));
 	dsi_mask(0x10, 0, BIT(2));
 	writel(~(u32)BIT(6), A(DSI + 0x0c));
 	dsi_mask(0x108, BIT(3), BIT(3));
 	dsi_mask(0x08, BIT(6), BIT(6));
-	dsi_mask(0x18, 0x1c, 0x3c);
+	dsi_mask(0x18, lanes, 0x3c);
 	dsi_mask(0x14, BIT(20), BIT(20));
 	writel(0x55, A(DSI + 0xa0));
 	dsi_mask(0x00, BIT(2), BIT(2));
@@ -430,20 +384,36 @@ static void mt6765_lane_ready(void)
 	dsi_mask(0x104, 0, BIT(0));
 }
 
+static void mt6765_bl_packet(const struct mt6765_panel_desc *p, u32 val,
+			     u8 *b, int *len)
+{
+	b[0] = p->bl_cmd;
+	if (p->bl_bytes >= 2) {
+		b[1] = (val >> 8) & 0x0f;
+		b[2] = val & 0xff;
+		*len = 3;
+	} else {
+		b[1] = val & 0xff;
+		*len = 2;
+	}
+}
+
 static int mt6765_set_brightness(u32 val)
 {
+	const struct mt6765_panel_desc *p = panel;
 	u8 b[3];
+	int len;
 	u32 i;
 
-	if (val > 0xfff)
-		val = 0xfff;
-	b[0] = 0x51;
-	b[1] = (val >> 8) & 0x0f;
-	b[2] = val & 0xff;
+	if (!p)
+		return 0;
+	if (val > p->bl_max)
+		val = p->bl_max;
 	mt6765_brightness = val;
+	mt6765_bl_packet(p, val, b, &len);
 
 	if (!mt6765_video_on)
-		return dsi_send(b, sizeof(b), false);
+		return dsi_send(b, len, false);
 
 	/* Stop video, switch to command mode and wait for VM_DONE */
 	writel(0, A(DSI + 0x00));
@@ -454,12 +424,12 @@ static int mt6765_set_brightness(u32 val)
 			break;
 		udelay(10);
 	}
-	mt6765_lane_ready();
-	dsi_send(b, sizeof(b), false);
+	mt6765_lane_ready(p);
+	dsi_send(b, len, false);
 
 	/* Restart sync-pulse video stream */
 	dsi_mask(0x104, BIT(0), BIT(0));
-	dsi_mask(0x14, 1, 0x3);
+	dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
 	writel(0, A(DSI + 0x00));
 	writel(1, A(DSI + 0x00));
 	return 0;
@@ -470,30 +440,38 @@ static int do_bright(struct cmd_tbl *cmdtp, int flag, int argc,
 {
 	u32 val;
 
+	if (!panel)
+		return CMD_RET_FAILURE;
 	if (argc < 2) {
-		printf("brightness %u/255 (raw %u/4095)\n",
-		       mt6765_brightness * 255 / 0xfff, mt6765_brightness);
+		printf("brightness %u/255 (raw %u/%u)\n",
+		       mt6765_brightness * 255 / panel->bl_max,
+		       mt6765_brightness, panel->bl_max);
 		return 0;
 	}
 	val = simple_strtoul(argv[1], NULL, 0);
 	if (val > 255)
 		val = 255;
-	mt6765_set_brightness(val * 0xfff / 255);
+	mt6765_set_brightness(val * panel->bl_max / 255);
 	return 0;
 }
 
-U_BOOT_CMD(bright, 2, 1, do_bright, "set HX83102D panel brightness", "[0-255]");
+U_BOOT_CMD(bright, 2, 1, do_bright, "set panel brightness", "[0-255]");
 
 static int mt6765_dsi_probe(struct udevice *dev)
 {
 	struct video_priv *uc_priv = dev_get_uclass_priv(dev);
-	u32 v, i;
+	const struct mt6765_panel_desc *p;
+	u32 v, i, hsa, hbp, hfp, psctrl;
+	u32 rdma_pitch;
 
 	if (!(gd->flags & GD_FLG_RELOC))
 		return 0;
 
-	uc_priv->xsize = FB_WIDTH;
-	uc_priv->ysize = FB_HEIGHT;
+	p = panel ? panel : mt6765_panel_default();
+	panel = p;
+
+	uc_priv->xsize = p->width;
+	uc_priv->ysize = p->height;
 	uc_priv->bpix = VIDEO_BPP32;
 
 	/* Clear the framebuffer to black and keep it flushed for RDMA DMA */
@@ -501,15 +479,14 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	flush_dcache_range(fb_base, fb_base + fb_size);
 	video_set_flush_dcache(dev, true);
 
-	mt6765_gpio_out(45, 0);
-	mt6765_gpio_out(150, 0);
-	mt6765_gpio_out(151, 0);
+	for (i = 0; i < p->reset_gpio_count; i++)
+		mt6765_gpio_out(p->reset_gpios[i], 0);
 
 	mt6765_disp_power_on();
 	mt6765_smi_init();
 	mt6765_mmsys_routes();
 	mt6765_mutex_setup();
-	mt6765_dphy_on();
+	mt6765_dphy_on(p->bitrate_hz);
 
 	/* DSI host reset (mmsys SW0_RST_B bit17) */
 	writel(readl(A(MMSYS + 0x140)) & ~BIT(17), A(MMSYS + 0x140));
@@ -522,45 +499,53 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	dsi_mask(0x10, BIT(0), BIT(0));
 	dsi_mask(0x10, 0, BIT(0));
 	writel(0, A(DSI + 0x00)); /* START */
-	dsi_mask(0x14, 0, 0x3); /* CMD mode */
+	dsi_mask(0x14, DSI_CMD_MODE, 0x3); /* CMD mode */
 	writel(~0xb, A(DSI + 0x0c));
 
-	/* MT6765 vendor PHY timings for 690.92 Mbps */
-	writel(0x080b0707, A(DSI + 0x110));
-	writel(0x0e230a1c, A(DSI + 0x114));
-	writel(0x09210100, A(DSI + 0x118));
-	writel(0x000e1006, A(DSI + 0x11c));
+	/* Panel specific D-PHY timing (MTK HQA tuned values) */
+	for (i = 0; i < ARRAY_SIZE(p->phy_timecon); i++)
+		writel(p->phy_timecon[i], A(DSI + 0x110 + 4 * i));
 
-	/* 3 lanes, continuous clock, MEM_CONTI = 0x3c */
-	writel(0x1c, A(DSI + 0x18));
-	writel(0x3c, A(DSI + 0x90));
+	/* Lanes, continuous clock, MEM_CONTI */
+	writel(((1 << p->lanes) - 1) << 2, A(DSI + 0x18));
+	writel(DSI_MEM_CONTI, A(DSI + 0x90));
 
-	/* PS control: 720 px RGB888 = 2160 bytes, packed 24-bit */
-	writel(FB_HEIGHT, A(DSI + 0x2c));
-	writel(0x00030870, A(DSI + 0x1c));
+	/* PS control: line byte count + pixel format */
+	psctrl = ((u32)p->ps_sel << 16) | ((u32)p->width * p->bpp);
+	writel(p->height, A(DSI + 0x2c));
+	writel(psctrl, A(DSI + 0x1c));
 
 	/* VM command: VM_CMD_EN | TS_VFP_EN */
 	dsi_mask(0x130, BIT(0) | BIT(5), BIT(0) | BIT(5));
 
-	/* Video timing 720x1600: VSA=2, VBP=16, VFP=218, VACT=1600 */
-	writel(2, A(DSI + 0x20));
-	writel(16, A(DSI + 0x24));
-	writel(218, A(DSI + 0x28));
-	writel(FB_HEIGHT, A(DSI + 0x2c));
-	writel((FB_HEIGHT << 16) | FB_WIDTH, A(DSI + 0x38));
-	writel(40, A(DSI + 0x50)); /* HSA = ALIGN(16*3-10,4) */
-	writel(80, A(DSI + 0x54)); /* HBP = ALIGN(30*3-10,4) */
-	writel(44, A(DSI + 0x58)); /* HFP = ALIGN(18*3-12,4) */
+	/* Video timing: VSA/VBP/VFP/VACT, active size and porch word counts */
+	writel(p->vsa, A(DSI + 0x20));
+	writel(p->vbp, A(DSI + 0x24));
+	writel(p->vfp, A(DSI + 0x28));
+	writel(p->height, A(DSI + 0x2c));
+	writel(((u32)p->height << 16) | p->width, A(DSI + 0x38));
+	hsa = p->hsa_wc ? p->hsa_wc :
+	      ALIGN((u32)p->hsa_px * p->bpp - 10, 4);
+	hbp = p->hbp_wc ? p->hbp_wc :
+	      ALIGN((u32)p->hbp_px * p->bpp - 10, 4);
+	hfp = p->hfp_wc ? p->hfp_wc :
+	      ALIGN((u32)p->hfp_px * p->bpp - 12, 4);
+	writel(hsa, A(DSI + 0x50));
+	writel(hbp, A(DSI + 0x54));
+	writel(hfp, A(DSI + 0x58));
 	writel(0, A(DSI + 0x5c)); /* BLLP */
-	writel(0x00030870, A(DSI + 0x1c));
+	writel(psctrl, A(DSI + 0x1c));
 	writel(0x0b, A(DSI + 0x08)); /* INTEN */
 
 	/* Lane ready / ULPS leave */
-	mt6765_lane_ready();
+	mt6765_lane_ready(p);
 
-	panel_init();
+	/* Panel power/reset sequence and DCS init */
+	panel_power_on_seq(p);
+	panel_init(p);
 
-	/* RDMA0 standalone memory mode, XRGB8888 720x1600, pitch 2880 */
+	/* RDMA0 standalone memory mode, XRGB8888, pitch = width * 4 */
+	rdma_pitch = (u32)p->width * 4;
 	writel(0, A(RDMA0 + 0x00));
 	writel(0xffffffff, A(RDMA0 + 0x04));
 	writel(readl(A(RDMA0 + 0x10)) | BIT(4), A(RDMA0 + 0x10));
@@ -577,9 +562,9 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	}
 	writel(readl(A(RDMA0 + 0x10)) & ~BIT(0), A(RDMA0 + 0x10));
 	v = readl(A(RDMA0 + 0x14));
-	writel((v & ~0x00f21fff) | FB_WIDTH, A(RDMA0 + 0x14));
+	writel((v & ~0x00f21fff) | p->width, A(RDMA0 + 0x14));
 	v = readl(A(RDMA0 + 0x18));
-	writel((v & ~GENMASK(19, 0)) | FB_HEIGHT, A(RDMA0 + 0x18));
+	writel((v & ~GENMASK(19, 0)) | p->height, A(RDMA0 + 0x18));
 	v = readl(A(RDMA0 + 0x10)) & ~BIT(1);
 	writel(v, A(RDMA0 + 0x10));
 	v = readl(A(RDMA0 + 0x24)) & ~GENMASK(8, 4);
@@ -604,17 +589,21 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	/* memory-mode layer config */
 	writel(0x20, A(RDMA0 + 0x24));
 	writel(fb_base, A(RDMA0 + 0xf00));
-	writel(FB_WIDTH * 4, A(RDMA0 + 0x2c));
+	writel(rdma_pitch, A(RDMA0 + 0x2c));
 	writel(0x18, A(RDMA0 + 0x00));
 	writel(readl(A(RDMA0 + 0x10)) | BIT(1), A(RDMA0 + 0x10));
 	writel(readl(A(RDMA0 + 0x10)) | BIT(0), A(RDMA0 + 0x10));
 
 	/* Start video stream: sync-pulse mode, HS clock lane, start */
-	dsi_mask(0x14, 1, 0x3);
+	dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
 	dsi_mask(0x104, BIT(0), BIT(0));
 	writel(0, A(DSI + 0x00));
 	writel(1, A(DSI + 0x00));
 	mt6765_video_on = true;
+
+	mt6765_brightness = p->bl_initial;
+	printf("MTK MT6765 DSI: %s %ux%u %u-lanes\n",
+	       p->name, p->width, p->height, p->lanes);
 
 	return 0;
 }
@@ -622,8 +611,21 @@ static int mt6765_dsi_probe(struct udevice *dev)
 static int mt6765_dsi_bind(struct udevice *dev)
 {
 	struct video_uc_plat *plat = dev_get_uclass_plat(dev);
+	const struct mt6765_panel_desc *p = NULL;
+	ofnode child;
 
-	mt6765_fb_from_dt();
+	ofnode_for_each_subnode(child, dev_ofnode(dev)) {
+		const char *compat = ofnode_read_string(child, "compatible");
+
+		p = mt6765_panel_find(compat);
+		if (p)
+			break;
+	}
+	if (!p)
+		p = mt6765_panel_default();
+	panel = p;
+
+	mt6765_fb_from_dt(p);
 	plat->base = fb_base;
 	plat->size = fb_size;
 
