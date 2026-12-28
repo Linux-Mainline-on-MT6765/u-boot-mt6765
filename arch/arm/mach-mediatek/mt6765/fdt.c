@@ -80,38 +80,36 @@ static void rmx2180_append_bootargs(void *blob)
 	fdt_setprop_string(blob, chosen, "bootargs", buf);
 }
 
-/* arch_fixup_fdt() adds a fresh /memory from gd->dram but leaves any
- * memory@<addr> node from the input DTB untouched, so the kernel would see
- * two memory nodes.  Drop the stale ones once /memory exists.
+/* arch_fixup_fdt() adds a fresh /memory from gd->dram (which excludes the
+ * framebuffer hole) but leaves any memory@<addr> node from the input DTB
+ * untouched, so the kernel would see two memory nodes.  Prefer the DTB's
+ * memory@<addr> node: it describes the full 4 GiB range and lets the
+ * kernel's reserved-memory carve out the framebuffer (needed for early
+ * framebuffer debug writes after paging_init).  Drop the generated /memory.
  */
 static void rmx2180_dedupe_memory(void *blob)
 {
 	int root = fdt_path_offset(blob, "/");
-	int node;
-	bool has_memory = false;
+	int node, plain_memory = -1;
+	bool has_memory_at = false;
 
 	if (root < 0)
 		return;
 
 	for (node = fdt_first_subnode(blob, root); node >= 0;
 	     node = fdt_next_subnode(blob, node)) {
-		if (!strcmp(fdt_get_name(blob, node, NULL), "memory")) {
-			has_memory = true;
-			break;
-		}
-	}
-	if (!has_memory)
-		return;
-
-	node = fdt_first_subnode(blob, root);
-	while (node >= 0) {
-		int next = fdt_next_subnode(blob, node);
 		const char *name = fdt_get_name(blob, node, NULL);
 
-		if (name && !strncmp(name, "memory@", 7))
-			fdt_del_node(blob, node);
-		node = next;
+		if (!name)
+			continue;
+		if (!strcmp(name, "memory"))
+			plain_memory = node;
+		else if (!strncmp(name, "memory@", 7))
+			has_memory_at = true;
 	}
+
+	if (has_memory_at && plain_memory >= 0)
+		fdt_del_node(blob, plain_memory);
 }
 
 void rmx2180_fixup_fdt(void *blob)
