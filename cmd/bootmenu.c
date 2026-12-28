@@ -715,3 +715,11 @@ U_BOOT_CMD(
 	"-e    - show UEFI entries\n"
 	"delay - show ANSI terminal bootmenu with autoboot delay"
 );
+
+U_BOOT_CMD(
+	menu, 2, 1, do_bootmenu,
+	"return to the ANSI terminal bootmenu",
+	"[-e] [delay]\n"
+	"-e    - show UEFI entries\n"
+	"delay - show ANSI terminal bootmenu with autoboot delay"
+);
