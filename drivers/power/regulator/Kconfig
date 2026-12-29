@@ -216,6 +216,12 @@ config DM_REGULATOR_FAN53555
 	  or switching the mode is not supported by this driver (at
 	  this time).
 
+config REGULATOR_TPS65132
+	bool "Enable TI TPS65132 LCD bias regulator driver"
+	depends on DM_REGULATOR && DM_I2C
+	help
+	  Enable support for the TI TPS65132 dual-output LCD bias regulator.
+
 config SPL_DM_REGULATOR_FAN53555
 	bool "Enable Driver Model for REGULATOR FAN53555 in SPL"
 	depends on SPL_DM_PMIC_FAN53555

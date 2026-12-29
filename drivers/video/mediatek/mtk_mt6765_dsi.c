@@ -12,17 +12,26 @@
  */
 
 #include <asm/global_data.h>
+#include <asm/gpio.h>
 #include <asm/io.h>
 #include <command.h>
 #include <cpu_func.h>
 #include <dm.h>
+#include <dm/device-internal.h>
+#include <dm/lists.h>
 #include <dm/ofnode.h>
+#include <dm/uclass.h>
+#include <dm/root.h>
 #include <fdtdec.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <video.h>
+#include <mipi_display.h>
+#include <mipi_dsi.h>
+#include <panel.h>
+#include <power/regulator.h>
 
 #include "mtk_mt6765_panel.h"
 
@@ -435,6 +444,477 @@ static int mt6765_set_brightness(u32 val)
 	return 0;
 }
 
+static int dsi_dcs_read(u8 cmd, u8 *out, int out_len);
+
+static struct mipi_dsi_host mt6765_dsi_host;
+static struct mipi_dsi_device mt6765_dsi_device;
+
+static int mt6765_dsi_host_attach(struct mipi_dsi_host *host,
+				  struct mipi_dsi_device *device)
+{
+	return 0;
+}
+
+static ssize_t mt6765_dsi_host_transfer(struct mipi_dsi_host *host,
+					const struct mipi_dsi_msg *msg)
+{
+	u8 buf[16] = {0};
+	int ret;
+	u32 j;
+	bool was_video = mt6765_video_on;
+
+	if (was_video) {
+		writel(0, A(DSI + 0x00));
+		writel(~(u32)BIT(3), A(DSI + 0x0c));
+		dsi_mask(0x14, 0, 0x3);
+		for (j = 0; j < 50000; j++) {
+			if (readl(A(DSI + 0x0c)) & BIT(3))
+				break;
+			udelay(10);
+		}
+		if (panel)
+			mt6765_lane_ready(panel);
+	}
+
+	if (msg->flags & MIPI_DSI_MSG_REQ_ACK) {
+		/* no-op */
+	}
+
+	if (msg->rx_len) {
+		u8 cmd = msg->tx_len ? ((const u8 *)msg->tx_buf)[0] : 0;
+		ret = dsi_dcs_read(cmd, buf, sizeof(buf));
+		if (ret < 0)
+			goto out;
+		/* copy payload (skip header) */
+		{
+			u8 type = buf[0];
+			u8 *src = buf + 1;
+			size_t n = 0;
+
+			if (type == 0x11 || type == 0x1a)
+				n = 1;
+			else if (type == 0x12 || type == 0x1c)
+				n = 2;
+			else if (type == 0x1e) {
+				n = (buf[1] | (buf[2] << 8));
+				src = buf + 4;
+			}
+			if (n > msg->rx_len)
+				n = msg->rx_len;
+			if (n)
+				memcpy(msg->rx_buf, src, n);
+			ret = n;
+		}
+	} else {
+		ret = dsi_send(msg->tx_buf, msg->tx_len, false);
+		if (ret == 0)
+			ret = msg->tx_len;
+	}
+
+out:
+	if (was_video) {
+		dsi_mask(0x104, BIT(0), BIT(0));
+		dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
+		writel(0, A(DSI + 0x00));
+		writel(1, A(DSI + 0x00));
+	}
+	return ret;
+}
+
+static const struct mipi_dsi_host_ops mt6765_dsi_host_ops = {
+	.attach = mt6765_dsi_host_attach,
+	.transfer = mt6765_dsi_host_transfer,
+};
+
+static int dsi_dcs_read(u8 cmd, u8 *out, int out_len)
+{
+	u32 i, v, rx[4];
+	int n;
+
+	if (dsi_wait_idle())
+		return -1;
+	writel(~0u, A(DSI + 0x0c));
+
+	/* DCS read: short packet type 0x06, BTA, 1 param (DCS address). */
+	dsi_mask(0x200, (0x06 << 8) | BIT(2), 0xffff); /* config: BTA|SHORT, type 0x06 */
+	dsi_mask(0x200, (u32)cmd << 16, 0xff << 16);    /* data0 = DCS addr */
+	dsi_mask(0x60, 1, 0x3f);
+	writel(0, A(DSI + 0x00));
+	writel(1, A(DSI + 0x00));
+
+	for (i = 0; i < 100000; i++) {
+		v = readl(A(DSI + 0x0c));
+		if (v & BIT(0)) /* LPRX_RD_RDY */
+			break;
+		udelay(10);
+	}
+	if (i >= 100000) {
+		printf("dsi read timeout, INTSTA=0x%08x MODE=0x%08x\n",
+		       readl(A(DSI + 0x0c)), readl(A(DSI + 0x14)));
+		return -1;
+	}
+
+	for (i = 0; i < 4; i++)
+		rx[i] = readl(A(DSI + 0x74 + i * 4));
+
+	dsi_mask(0x84, BIT(0), BIT(0)); /* RACK */
+	for (i = 0; i < 100000; i++) {
+		if (readl(A(DSI + 0x0c)) & BIT(1)) /* CMD_DONE */
+			break;
+		udelay(10);
+	}
+	writel(~0u, A(DSI + 0x0c));
+
+	{
+		u8 *p = (u8 *)rx;
+		u8 type = p[0];
+		int total = 16;
+
+		switch (type) {
+		case 0x11:
+		case 0x1a:
+			total = 2; /* type + 1 byte */
+			break;
+		case 0x12:
+		case 0x1c:
+			total = 3; /* type + 2 bytes */
+			break;
+		case 0x1e:
+			total = (p[1] | (p[2] << 8)) + 4; /* long resp */
+			break;
+		case 0x02:
+			total = 4; /* ack+error */
+			break;
+		default:
+			total = 16;
+			break;
+		}
+		n = total < out_len ? total : out_len;
+		memcpy(out, p, n);
+	}
+	return n;
+}
+
+static int do_dsiread(struct cmd_tbl *cmdtp, int flag, int argc,
+		      char *const argv[])
+{
+	u8 cmd = 0x04; /* DCS get display id */
+	u8 buf[16] = {0};
+	int ret, i;
+	u32 j;
+
+	if (argc > 1)
+		cmd = simple_strtoul(argv[1], NULL, 0);
+
+	if (mt6765_video_on) {
+		writel(0, A(DSI + 0x00));
+		writel(~(u32)BIT(3), A(DSI + 0x0c));
+		dsi_mask(0x14, 0, 0x3);
+		for (j = 0; j < 50000; j++) {
+			if (readl(A(DSI + 0x0c)) & BIT(3))
+				break;
+			udelay(10);
+		}
+		if (panel)
+			mt6765_lane_ready(panel);
+	}
+
+	ret = dsi_dcs_read(cmd, buf, sizeof(buf));
+
+	if (mt6765_video_on) {
+		dsi_mask(0x104, BIT(0), BIT(0));
+		dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
+		writel(0, A(DSI + 0x00));
+		writel(1, A(DSI + 0x00));
+	}
+
+	if (ret < 0) {
+		printf("dsi read 0x%02x failed\n", cmd);
+		return CMD_RET_FAILURE;
+	}
+
+	printf("dsi read 0x%02x: len=%d", cmd, ret);
+	for (i = 0; i < ret; i++)
+		printf(" %02x", buf[i]);
+	printf("\n");
+	return 0;
+}
+
+U_BOOT_CMD(dsiread, 2, 1, do_dsiread,
+	   "read DCS register from panel",
+	   "[reg]  (default 0x04 / get display id)");
+
+static void mt6765_dsi_cmd_mode_enter(void)
+{
+	u32 j;
+
+	if (!mt6765_video_on)
+		return;
+	writel(0, A(DSI + 0x00));
+	writel(~(u32)BIT(3), A(DSI + 0x0c));
+	dsi_mask(0x14, 0, 0x3);
+	for (j = 0; j < 50000; j++) {
+		if (readl(A(DSI + 0x0c)) & BIT(3))
+			break;
+		udelay(10);
+	}
+	if (panel)
+		mt6765_lane_ready(panel);
+}
+
+static void mt6765_dsi_video_mode_enter(void)
+{
+	if (!mt6765_video_on)
+		return;
+	dsi_mask(0x104, BIT(0), BIT(0));
+	dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
+	writel(0, A(DSI + 0x00));
+	writel(1, A(DSI + 0x00));
+}
+
+static int do_dsi(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+{
+	if (argc < 2)
+		return CMD_RET_USAGE;
+
+	if (!strcmp(argv[1], "read")) {
+		u8 cmd = argc > 2 ? (u8)simple_strtoul(argv[2], NULL, 16) : 0x04;
+		u8 buf[16] = {0};
+		int ret, i;
+
+		printf("dsi read reg=0x%02x\n", cmd);
+		mt6765_dsi_cmd_mode_enter();
+		ret = dsi_dcs_read(cmd, buf, sizeof(buf));
+		mt6765_dsi_video_mode_enter();
+		if (ret < 0) {
+			printf("dsi read 0x%02x failed\n", cmd);
+			return CMD_RET_FAILURE;
+		}
+		printf("dsi read 0x%02x: len=%d", cmd, ret);
+		for (i = 0; i < ret; i++)
+			printf(" %02x", buf[i]);
+		printf("\n");
+		return 0;
+	}
+
+	if (!strcmp(argv[1], "write")) {
+		u8 buf[64];
+		int i, n = argc - 2;
+		int ret;
+
+		if (n <= 0 || n > (int)sizeof(buf))
+			return CMD_RET_USAGE;
+		for (i = 0; i < n; i++)
+			buf[i] = (u8)simple_strtoul(argv[2 + i], NULL, 16);
+
+		printf("dsi write len=%d:", n);
+		for (i = 0; i < n; i++)
+			printf(" %02x", buf[i]);
+		printf("\n");
+
+		mt6765_dsi_cmd_mode_enter();
+		ret = dsi_send(buf, n, false);
+		mt6765_dsi_video_mode_enter();
+		if (ret) {
+			printf("dsi write failed (%d)\n", ret);
+			return CMD_RET_FAILURE;
+		}
+		printf("dsi write ok\n");
+		return 0;
+	}
+
+	if (!strcmp(argv[1], "gpio")) {
+		int gpio, val;
+
+		if (argc < 4)
+			return CMD_RET_USAGE;
+		gpio = simple_strtoul(argv[2], NULL, 0);
+		val = simple_strtoul(argv[3], NULL, 0);
+		printf("dsi gpio %d = %d\n", gpio, val);
+		mt6765_gpio_out(gpio, val);
+		return 0;
+	}
+
+	if (!strcmp(argv[1], "tps")) {
+		struct udevice *bus = NULL, *dev = NULL;
+		ofnode node;
+		int ret;
+
+		node = ofnode_path("/i2c-lcd-bias/tps65132@3e");
+		printf("tps node valid=%d\n", ofnode_valid(node));
+
+		ret = uclass_get_device_by_name(UCLASS_I2C, "i2c-lcd-bias", &bus);
+		if (ret) {
+			printf("i2c-lcd-bias bus not found: %d\n", ret);
+			return CMD_RET_FAILURE;
+		}
+		printf("i2c bus: %s seq=%d\n", bus->name, dev_seq(bus));
+
+		ret = device_bind_driver_to_node(bus, "tps65132", "tps65132@3e",
+						 node, &dev);
+		if (ret) {
+			printf("bind tps65132 failed: %d\n", ret);
+			return CMD_RET_FAILURE;
+		}
+		printf("bound: %s\n", dev->name);
+
+		ret = device_probe(dev);
+		if (ret) {
+			printf("probe tps65132 failed: %d\n", ret);
+			return CMD_RET_FAILURE;
+		}
+		printf("tps65132 probed ok\n");
+		return 0;
+	}
+
+	return CMD_RET_USAGE;
+}
+
+U_BOOT_CMD(dsi, 32, 1, do_dsi,
+	   "DSI debug (read/write DCS, gpio, tps)",
+	   "read <reg>\n"
+	   "dsi write <b0> [b1 ... bN]\n"
+	   "dsi gpio <num> <0|1>\n"
+	   "dsi tps  (manual bind/probe TPS65132)");
+
+static int do_panelinit(struct cmd_tbl *cmdtp, int flag, int argc,
+			char *const argv[])
+{
+	u32 j;
+	int ret;
+
+	if (!panel) {
+		printf("panel not selected\n");
+		return CMD_RET_FAILURE;
+	}
+
+	if (mt6765_video_on) {
+		writel(0, A(DSI + 0x00));
+		writel(~(u32)BIT(3), A(DSI + 0x0c));
+		dsi_mask(0x14, 0, 0x3);
+		for (j = 0; j < 50000; j++) {
+			if (readl(A(DSI + 0x0c)) & BIT(3))
+				break;
+			udelay(10);
+		}
+		mt6765_lane_ready(panel);
+	}
+
+	printf("panel: %s (%s)\n", panel->name, panel->compatible ? panel->compatible : "-");
+	panel_power_on_seq(panel);
+	ret = panel_init(panel);
+	if (ret) {
+		printf("panel init failed\n");
+		return CMD_RET_FAILURE;
+	}
+
+	if (mt6765_video_on) {
+		dsi_mask(0x104, BIT(0), BIT(0));
+		dsi_mask(0x14, DSI_SYNC_PULSE_MODE, 0x3);
+		writel(0, A(DSI + 0x00));
+		writel(1, A(DSI + 0x00));
+	}
+
+	printf("panel init ok\n");
+	return 0;
+}
+
+U_BOOT_CMD(panelinit, 1, 0, do_panelinit,
+	   "run panel power/reset + DCS init sequence",
+	   "");
+
+static int do_panel_anbernicinit(struct cmd_tbl *cmdtp, int flag, int argc,
+				 char *const argv[])
+{
+	struct udevice *dsi_dev = NULL;
+	struct udevice *panel_dev = NULL;
+	struct mipi_dsi_panel_plat *mplat;
+	struct mipi_dsi_device *dsi;
+	ofnode panel_node;
+	u8 panel_id[4] = {0};
+	int ret;
+
+	/* Anbernic-style path: bind dummy panel, then read ID via MIPI DSI. */
+	ret = uclass_first_device_err(UCLASS_VIDEO, &dsi_dev);
+	if (ret) {
+		printf("video device not found: %d (continuing)\n", ret);
+		dsi_dev = NULL;
+	}
+
+	panel_node = ofnode_path("/dsi@14014000/panel@0");
+	if (!ofnode_valid(panel_node) && dsi_dev) {
+		ofnode_for_each_subnode(panel_node, dev_ofnode(dsi_dev))
+			if (ofnode_device_is_compatible(panel_node, "boe,helitai"))
+				break;
+	}
+
+	if (ofnode_valid(panel_node)) {
+		ret = device_bind_driver_to_node(dsi_dev ? dsi_dev : dm_root(),
+						 "blossom_dummy_panel",
+						 "blossom_dummy_panel",
+						 panel_node, &panel_dev);
+		if (ret)
+			printf("bind dummy panel: %d (may already exist)\n", ret);
+	}
+
+	ret = uclass_first_device_err(UCLASS_PANEL, &panel_dev);
+	if (ret) {
+		printf("UCLASS_PANEL not found: %d\n", ret);
+		return CMD_RET_FAILURE;
+	}
+	printf("panel device: %s\n", panel_dev->name);
+
+	mplat = dev_get_plat(panel_dev);
+	if (!mplat) {
+		printf("no mipi_dsi panel plat\n");
+		return CMD_RET_FAILURE;
+	}
+	printf("plat lanes=%u format=%u mode=0x%lx\n",
+	       mplat->lanes, mplat->format, (unsigned long)mplat->mode_flags);
+
+	dsi = mplat->device;
+	if (dsi) {
+		mipi_dsi_set_maximum_return_packet_size(dsi, sizeof(panel_id));
+		ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_DISPLAY_ID, panel_id,
+					sizeof(panel_id));
+		if (ret < 0) {
+			printf("MIPI_DCS_GET_DISPLAY_ID failed: %d\n", ret);
+		} else {
+			printf("panel id:");
+			for (int i = 0; i < ret; i++)
+				printf(" %02x", panel_id[i]);
+			printf("\n");
+		}
+	} else {
+		/* No DM mipi_dsi host wired; fallback to direct MT6765 DSI read. */
+		u8 buf[16] = {0};
+		int n;
+
+		printf("no mipi_dsi device (custom MT6765 host), fallback to direct DCS read\n");
+		n = dsi_dcs_read(0x04, buf, sizeof(buf));
+		if (n < 0) {
+			printf("direct DCS 0x04 read failed\n");
+		} else {
+			printf("panel id (direct):");
+			for (int i = 0; i < n; i++)
+				printf(" %02x", buf[i]);
+			printf("\n");
+		}
+	}
+
+	ret = panel_enable_backlight(panel_dev);
+	if (ret)
+		printf("panel_enable_backlight: %d\n", ret);
+	else
+		printf("panel_enable_backlight: ok\n");
+
+	return 0;
+}
+
+U_BOOT_CMD(panel_anbernicinit, 1, 0, do_panel_anbernicinit,
+	   "test Anbernic-style DM MIPI DSI panel init/read path",
+	   "");
+
 static int do_bright(struct cmd_tbl *cmdtp, int flag, int argc,
 		     char *const argv[])
 {
@@ -469,6 +949,16 @@ static int mt6765_dsi_probe(struct udevice *dev)
 
 	p = panel ? panel : mt6765_panel_default();
 	panel = p;
+
+	/* Expose a minimal mipi_dsi_host for Anbernic-style DM panel path. */
+	mt6765_dsi_host.dev = (struct device *)dev;
+	mt6765_dsi_host.ops = &mt6765_dsi_host_ops;
+	mt6765_dsi_device.dev = dev;
+	mt6765_dsi_device.host = &mt6765_dsi_host;
+	mt6765_dsi_device.lanes = p->lanes;
+	mt6765_dsi_device.format = MIPI_DSI_FMT_RGB888;
+	mt6765_dsi_device.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
+				      MIPI_DSI_MODE_LPM;
 
 	uc_priv->xsize = p->width;
 	uc_priv->ysize = p->height;
@@ -541,6 +1031,43 @@ static int mt6765_dsi_probe(struct udevice *dev)
 	mt6765_lane_ready(p);
 
 	/* Panel power/reset sequence and DCS init */
+	{
+		ofnode pn = ofnode_first_subnode(dev_ofnode(dev));
+		struct udevice *reg;
+		struct gpio_desc rst;
+		u32 ph;
+		int r;
+
+		if (ofnode_valid(pn)) {
+			if (!ofnode_read_u32(pn, "avdd-supply", &ph)) {
+				if (!uclass_get_device_by_phandle_id(UCLASS_REGULATOR, ph, &reg)) {
+					r = regulator_set_enable(reg, true);
+					printf("avdd-supply enable: %d\n", r);
+				} else {
+					printf("avdd-supply regulator not found\n");
+				}
+			}
+			if (!ofnode_read_u32(pn, "avee-supply", &ph)) {
+				if (!uclass_get_device_by_phandle_id(UCLASS_REGULATOR, ph, &reg)) {
+					r = regulator_set_enable(reg, true);
+					printf("avee-supply enable: %d\n", r);
+				} else {
+					printf("avee-supply regulator not found\n");
+				}
+			}
+
+			r = gpio_request_by_name_nodev(pn, "reset-gpios", 0, &rst,
+						       GPIOD_IS_OUT);
+			if (!r) {
+				/* assert (logical 1), then deassert; DT polarity respected */
+				dm_gpio_set_value(&rst, 1);
+				mdelay(1);
+				dm_gpio_set_value(&rst, 0);
+				mdelay(35);
+				printf("panel reset via DT gpio\n");
+			}
+		}
+	}
 	panel_power_on_seq(p);
 	panel_init(p);
 
@@ -631,6 +1158,70 @@ static int mt6765_dsi_bind(struct udevice *dev)
 
 	return 0;
 }
+
+/* Dummy DM panel for Anbernic-style DSI path testing. */
+static const struct display_timing blossom_dummy_timing = {
+	.pixelclock.typ		= 69000000,
+	.hactive.typ		= 720,
+	.hfront_porch.typ	= 40,
+	.hback_porch.typ	= 60,
+	.hsync_len.typ		= 10,
+	.vactive.typ		= 1600,
+	.vfront_porch.typ	= 90,
+	.vback_porch.typ	= 20,
+	.vsync_len.typ		= 10,
+	.flags			= DISPLAY_FLAGS_HSYNC_LOW |
+				  DISPLAY_FLAGS_VSYNC_LOW,
+};
+
+static int blossom_dummy_panel_get_timing(struct udevice *dev,
+					  struct display_timing *timings)
+{
+	memcpy(timings, &blossom_dummy_timing, sizeof(*timings));
+	return 0;
+}
+
+static int blossom_dummy_panel_enable_backlight(struct udevice *dev)
+{
+	return 0;
+}
+
+static int blossom_dummy_panel_set_backlight(struct udevice *dev, int percent)
+{
+	return 0;
+}
+
+static int blossom_dummy_panel_probe(struct udevice *dev)
+{
+	struct mipi_dsi_panel_plat *plat = dev_get_plat(dev);
+
+	plat->lanes = panel ? panel->lanes : 4;
+	plat->format = MIPI_DSI_FMT_RGB888;
+	plat->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE |
+			   MIPI_DSI_MODE_LPM;
+
+	/* Wire up to our MT6765 DSI host for Anbernic-style DM path. */
+	mt6765_dsi_device.lanes = plat->lanes;
+	mt6765_dsi_device.format = plat->format;
+	mt6765_dsi_device.mode_flags = plat->mode_flags;
+	plat->device = &mt6765_dsi_device;
+	mt6765_dsi_device.host = &mt6765_dsi_host;
+	return 0;
+}
+
+static const struct panel_ops blossom_dummy_panel_ops = {
+	.enable_backlight = blossom_dummy_panel_enable_backlight,
+	.set_backlight = blossom_dummy_panel_set_backlight,
+	.get_display_timing = blossom_dummy_panel_get_timing,
+};
+
+U_BOOT_DRIVER(blossom_dummy_panel) = {
+	.name		= "blossom_dummy_panel",
+	.id		= UCLASS_PANEL,
+	.ops		= &blossom_dummy_panel_ops,
+	.probe		= blossom_dummy_panel_probe,
+	.plat_auto	= sizeof(struct mipi_dsi_panel_plat),
+};
 
 static const struct udevice_id mt6765_dsi_ids[] = {
 	{ .compatible = "mediatek,mt6765-dsi" },

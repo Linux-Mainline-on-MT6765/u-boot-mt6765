@@ -125,8 +125,74 @@ static const struct mt6765_panel_desc hx83102d = {
 	.bl_initial	= 0xfff,
 };
 
+/* ---- BOE/Helitai FT8006S, Xiaomi dandelion/angelican, 720x1600, 4 lanes ---- */
+/* Init from linux-mt6765-true/drivers/gpu/drm/panel/panel-helitai.c (FT8006S). */
+
+static const s16 helitai_reset_gpios[] = { 45 };
+
+static const struct mtk_panel_gpio_step helitai_power_seq[] = {
+	/* Bias/regulator GPIOs (direct control). */
+	{ .gpio = 178, .level = 1, .delay_ms = 1 },	/* ldo18 */
+	{ .gpio = 168, .level = 1, .delay_ms = 1 },	/* AVDD ENP */
+	{ .gpio = 173, .level = 1, .delay_ms = 5 },	/* AVEE ENN */
+	/* Backlight controller enable (panel-owned BL path). */
+	{ .gpio = 154, .level = 1, .delay_ms = 1 },
+	/* Reset: deassert, assert 1ms, deassert 35ms (raw GPIO, active-low panel). */
+	{ .gpio = 45,  .level = 1, .delay_ms = 1 },
+	{ .gpio = 45,  .level = 0, .delay_ms = 1 },
+	{ .gpio = 45,  .level = 1, .delay_ms = 35 },
+};
+
+static const struct mtk_dsi_cmd helitai_ft8006s_init[] = {
+	PANEL_DCS(0x41, 0x5a, 0x19),
+	PANEL_DCS(0xa0, 0x05, 0x05, 0x02, 0x00),
+	PANEL_DCS(0x41, 0x5a, 0x24),
+	PANEL_DCS(0x42, 0x24),
+	PANEL_DCS(0x8d, 0x5a),
+	PANEL_DCS(0x41, 0x5a, 0x2f),
+	PANEL_DCS(0x19, 0x01),
+	PANEL_DCS(0x4c, 0x03),
+	PANEL_DCS(0x11),
+	PANEL_DELAY(120),
+	PANEL_DCS(0x29),
+	PANEL_DCS(0x51, 0x00, 0x00),
+	PANEL_DCS(0x53, 0x2c),
+	PANEL_DCS(0x55, 0x00),
+	PANEL_DELAY(10),
+};
+
+static const struct mt6765_panel_desc helitai_blossom = {
+	.name		= "helitai-ft8006s-blossom",
+	.compatible	= "boe,helitai",
+	.width		= 720,
+	.height		= 1600,
+	.lanes		= 4,
+	.bpp		= 3,
+	.ps_sel		= 3,	/* RGB888 */
+	.bitrate_hz	= 570000000,
+	/*
+	 * Timing from panel-helitai.c helitai_mode:
+	 * H: 720 + 48(fp) + 16(sa) + 45(bp) = 829
+	 * V: 1600 + 115(fp) + 8(sa) + 45(bp) = 1768
+	 */
+	.hsa_px = 16, .hbp_px = 45, .hfp_px = 48,
+	.vsa = 8, .vbp = 45, .vfp = 115,
+	.phy_timecon = { 0x160d0f05, 0x1e120f06, 0x2d052612, 0x1a },
+	.reset_gpios = helitai_reset_gpios,
+	.reset_gpio_count = ARRAY_SIZE(helitai_reset_gpios),
+	.power_seq = helitai_power_seq,
+	.power_seq_count = ARRAY_SIZE(helitai_power_seq),
+	.init_seq = helitai_ft8006s_init,
+	.init_seq_count = ARRAY_SIZE(helitai_ft8006s_init),
+	.bl_cmd = 0x51,
+	.bl_bytes = 2,
+	.bl_max = 0x0fff,
+	.bl_initial = 0x0fff,
+};
+
 static const struct mt6765_panel_desc * const mt6765_panels[] = {
 	&hx83102d,
+	&helitai_blossom,
 };
 
 const struct mt6765_panel_desc *mt6765_panel_find(const char *compatible)

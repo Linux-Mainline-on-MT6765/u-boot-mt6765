@@ -21,6 +21,7 @@ obj-$(CONFIG_$(PHASE_)DM_REGULATOR_PCA9450) += pca9450.o
 obj-$(CONFIG_$(PHASE_)DM_REGULATOR_PF9453) += pf9453.o
 obj-$(CONFIG_$(PHASE_)REGULATOR_PWM) += pwm_regulator.o
 obj-$(CONFIG_$(PHASE_)DM_REGULATOR_FAN53555) += fan53555.o
+obj-$(CONFIG_$(PHASE_)REGULATOR_TPS65132) += tps65132.o
 obj-$(CONFIG_$(PHASE_)DM_REGULATOR_COMMON) += regulator_common.o
 obj-$(CONFIG_$(PHASE_)DM_REGULATOR_FIXED) += fixed.o
 obj-$(CONFIG_$(PHASE_)DM_REGULATOR_GPIO) += gpio-regulator.o
