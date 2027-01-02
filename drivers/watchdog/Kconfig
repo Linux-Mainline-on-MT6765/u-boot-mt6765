@@ -277,9 +277,9 @@ config WDT_MTK
 	bool "MediaTek watchdog timer support"
 	depends on WDT && ARCH_MEDIATEK
 	help
-	  Select this to enable watchdog timer for MediaTek SoCs.
-	  The watchdog timer is stopped when initialized.
-	  It performs full SoC reset.
+	  Enable the watchdog timer on MediaTek SoCs. It resets the entire
+	  SoC when it expires. On MT6765 the driver leaves the watchdog
+	  running at probe so it does not stop a timer started by firmware.
 
 config WDT_NPCM
 	bool "Nuvoton watchdog timer support"

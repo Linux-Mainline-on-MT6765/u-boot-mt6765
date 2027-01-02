@@ -155,6 +155,12 @@
 			#gpio-cells = <2>;
 		};
 
+		watchdog: watchdog@10007000 {
+			compatible = "mediatek,mt6765-wdt";
+			reg = <0x10007000 0x1000>;
+			status = "disabled";
+		};
+
 		pwrap: pwrap@1000d000 {
 			compatible = "mediatek,mt6765-pwrap";
 			reg = <0x1000d000 0x1000>;

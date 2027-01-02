@@ -22,6 +22,8 @@
 #define MTK_WDT_DEBUG_CTL		0x40
 
 #define WDT_MODE_KEY			(0x22 << 24)
+#define WDT_MODE_KEY_MASK		GENMASK(31, 24)
+#define MTK_WDT_KEEP_RUNNING		BIT(0)
 #define WDT_MODE_EN			BIT(0)
 #define WDT_MODE_EXTPOL			BIT(1)
 #define WDT_MODE_EXTEN			BIT(2)
@@ -112,9 +114,14 @@ static int mtk_wdt_start(struct udevice *dev, u64 timeout_ms, ulong flags)
 
 	mtk_wdt_reset(dev);
 
-	/* Enable watchdog reset signal */
-	setbits_le32(priv->base + MTK_WDT_MODE,
-		     WDT_MODE_EN | WDT_MODE_KEY | WDT_MODE_EXTEN);
+	/* Select reset-only mode on MT6765 without disabling the timer. */
+	if (dev_get_driver_data(dev) & MTK_WDT_KEEP_RUNNING)
+		clrsetbits_le32(priv->base + MTK_WDT_MODE,
+				WDT_MODE_KEY_MASK | WDT_MODE_IRQ_EN | WDT_MODE_DUAL_EN,
+				WDT_MODE_EN | WDT_MODE_KEY | WDT_MODE_EXTEN);
+	else
+		setbits_le32(priv->base + MTK_WDT_MODE,
+			     WDT_MODE_EN | WDT_MODE_KEY | WDT_MODE_EXTEN);
 
 	return 0;
 }
@@ -126,6 +133,10 @@ static int mtk_wdt_probe(struct udevice *dev)
 	priv->base = dev_read_addr_ptr(dev);
 	if (!priv->base)
 		return -ENOENT;
+
+	/* Do not stop a watchdog already started by firmware. */
+	if (dev_get_driver_data(dev) & MTK_WDT_KEEP_RUNNING)
+		return 0;
 
 	/* Clear status */
 	clrsetbits_le32(priv->base + MTK_WDT_MODE,
@@ -144,6 +155,7 @@ static const struct wdt_ops mtk_wdt_ops = {
 static const struct udevice_id mtk_wdt_ids[] = {
 	{ .compatible = "mediatek,wdt"},
 	{ .compatible = "mediatek,mt6589-wdt"},
+	{ .compatible = "mediatek,mt6765-wdt", .data = MTK_WDT_KEEP_RUNNING },
 	{ .compatible = "mediatek,mt7986-wdt" },
 	{ .compatible = "mediatek,mt8188-wdt" },
 	{ .compatible = "mediatek,mt8195-wdt" },
