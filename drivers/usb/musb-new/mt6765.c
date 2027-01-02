@@ -118,6 +118,31 @@ static int mt6765_musb_init(struct musb *musb)
 		return ret;
 	}
 
+	/*
+	 * Power the PHY and select device mode before musb_start() samples
+	 * MUSB_DEVCTL.  Otherwise, with a cable already attached at boot,
+	 * the controller reads stale VBUS/ID state while the PHY is still
+	 * off and enumeration fails.
+	 */
+	ret = generic_phy_power_on(&glue->phy);
+	if (ret) {
+		dev_err(musb->controller, "failed to power on USB PHY: %d\n",
+			ret);
+		generic_phy_exit(&glue->phy);
+		clk_disable_bulk(&glue->clks);
+		return ret;
+	}
+	ret = generic_phy_set_mode(&glue->phy, PHY_MODE_USB_DEVICE, 0);
+	if (ret) {
+		dev_err(musb->controller, "failed to set USB device mode: %d\n",
+			ret);
+		generic_phy_power_off(&glue->phy);
+		generic_phy_exit(&glue->phy);
+		clk_disable_bulk(&glue->clks);
+		return ret;
+	}
+	glue->phy_on = true;
+
 	/* Enable TX/RX data toggle tracking in the MediaTek wrapper */
 	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
 	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);

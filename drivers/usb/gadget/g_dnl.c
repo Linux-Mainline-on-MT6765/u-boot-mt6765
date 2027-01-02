@@ -20,6 +20,7 @@
 #include <version.h>
 
 #include <env_callback.h>
+#include <linux/delay.h>
 
 #include "composite.c"
 
@@ -183,6 +184,31 @@ __weak int g_dnl_board_usb_cable_connected(void)
 }
 
 static bool g_dnl_detach_request;
+static struct usb_gadget *g_dnl_usb_gadget;
+
+/*
+ * Force a D+ disconnect/reconnect so a host that was already attached while
+ * the previous boot stage owned the port re-enumerates from scratch.
+ */
+int g_dnl_usb_reconnect(void)
+{
+	if (!g_dnl_usb_gadget)
+		return 0;
+
+	usb_gadget_disconnect(g_dnl_usb_gadget);
+	mdelay(200);
+	usb_gadget_connect(g_dnl_usb_gadget);
+
+	return 0;
+}
+
+int g_dnl_usb_connect(void)
+{
+	if (!g_dnl_usb_gadget)
+		return 0;
+
+	return usb_gadget_connect(g_dnl_usb_gadget);
+}
 
 bool g_dnl_detach(void)
 {
@@ -219,6 +245,8 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 	int id, ret;
 	int gcnum;
 
+	g_dnl_usb_gadget = gadget;
+
 	debug("%s: gadget: 0x%p cdev: 0x%p\n", __func__, gadget, cdev);
 
 	id = usb_string_id(cdev);
@@ -249,7 +277,7 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 		device_desc.bDeviceClass = USB_CLASS_PER_INTERFACE;
 		device_desc.bDeviceSubClass = 0;
 		device_desc.bDeviceProtocol = 0;
-		g_dnl_set_product("RMX2180 U-Boot console");
+		g_dnl_set_product("U-Boot USB console");
 	} else {
 		device_desc.idVendor =
 			cpu_to_le16(CONFIG_USB_GADGET_VENDOR_NUM);
@@ -286,7 +314,13 @@ static int g_dnl_bind(struct usb_composite_dev *cdev)
 
 	debug("%s: calling usb_gadget_connect for "
 			"controller '%s'\n", __func__, gadget->name);
-	usb_gadget_connect(gadget);
+	/*
+	 * ACM defers D+ connect: acm_stdio_start drops/waits first and then
+	 * connects via g_dnl_usb_connect(), so a host already attached at
+	 * boot sees a clean detach from the preloader/previous stage.
+	 */
+	if (strcmp(cdev->driver->name, "usb_serial_acm"))
+		usb_gadget_connect(gadget);
 
 	return 0;
 

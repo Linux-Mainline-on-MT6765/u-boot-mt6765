@@ -13,6 +13,7 @@
 #include <g_dnl.h>
 #include <malloc.h>
 #include <part.h>
+#include <stdio_dev.h>
 #include <usb.h>
 #include <usb_mass_storage.h>
 #include <watchdog.h>
@@ -153,6 +154,8 @@ static int do_usb_mass_storage(struct cmd_tbl *cmdtp, int flag,
 	struct udevice *udc;
 	int rc;
 	int cable_ready_timeout __maybe_unused;
+	struct stdio_dev *usbacm;
+	bool restart_usbacm = false;
 
 	if (argc < 3)
 		return CMD_RET_USAGE;
@@ -166,9 +169,21 @@ static int do_usb_mass_storage(struct cmd_tbl *cmdtp, int flag,
 		devnum  = argv[2];
 	}
 
+	/*
+	 * The usbacm console (and fastboot) keep the download gadget bound to
+	 * the UDC.  Stop it so the UMS composite gadget can register, and
+	 * remember to restore the console once UMS finishes.
+	 */
+	usbacm = stdio_get_by_name("usbacm");
+	if (usbacm && usbacm->priv) {
+		usbacm->stop(usbacm);
+		restart_usbacm = true;
+	}
+	g_dnl_unregister();
+
 	rc = ums_init(devtype, devnum);
 	if (rc < 0)
-		return CMD_RET_FAILURE;
+		goto cleanup_ums_restore;
 
 	controller_index = (unsigned int)(simple_strtoul(
 				usb_controller,	NULL, 0));
@@ -259,6 +274,9 @@ cleanup_board:
 	udc_device_put(udc);
 cleanup_ums_init:
 	ums_fini();
+cleanup_ums_restore:
+	if (restart_usbacm)
+		usbacm->start(usbacm);
 
 	return rc;
 }
