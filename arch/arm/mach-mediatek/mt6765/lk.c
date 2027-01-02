@@ -12,12 +12,19 @@
 #include <asm/system.h>
 #include <linux/libfdt.h>
 #include <linux/log2.h>
+#include <linux/sizes.h>
 #include <linux/string.h>
 
 #include "lk.h"
 
 /* save_boot_params() writes this before relocation; keep it out of BSS. */
 phys_addr_t mt6765_lk_fdt_addr __section(".data");
+
+u64 get_page_table_size(void)
+{
+	/* Mapping the unaligned framebuffer splits existing DRAM block entries. */
+	return SZ_64K;
+}
 
 static const void *lk_fdt(void)
 {
