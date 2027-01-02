@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (c) 2026 knukima <knukima@proton.me>
 
+#include <dt-bindings/clock/mt6765-clk.h>
+#include <dt-bindings/input/input.h>
+
 /dts-v1/;
 
 #include "mt6765.dtsi"
@@ -13,6 +16,29 @@
 		serial0 = &uart0;
 		mmc0 = &mmc0;
 		mmc1 = &mmc1;
+		i2c0 = &i2c5;
+	};
+
+	rtc {
+		compatible = "mediatek,mt6357-rtc";
+		status = "okay";
+	};
+
+	wdt: watchdog@10007000 {
+		compatible = "mediatek,mt6765-wdt";
+		reg = <0x10007000 0x1000>;
+		status = "okay";
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		key-volume-down {
+			label = "Volume Down";
+			gpios = <&pio 94 1>;	/* GPIO_ACTIVE_LOW */
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <20>;
+		};
 	};
 
 	chosen {
@@ -22,26 +48,54 @@
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x3ba10000>,
-		      <0x7be8e000 0x44172000>;
+		      <0x7be8e000 0xc4172000>;
 	};
 
-		reserved-memory {
-			#address-cells = <1>;
-			#size-cells = <1>;
-			ranges;
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
 
-			framebuffer@7ba10000 {
-				reg = <0x7ba10000 0x47e000>;
-				no-map;
-			};
-		};
-
-		dsi@14014000 {
-			compatible = "mediatek,mt6765-dsi";
-			reg = <0x14014000 0x1000>;
-			status = "okay";
+		framebuffer@7ba10000 {
+			reg = <0x7ba10000 0x47e000>;
+			no-map;
 		};
 	};
+
+	dsi@14014000 {
+		compatible = "mediatek,mt6765-dsi";
+		reg = <0x14014000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		panel@0 {
+			compatible = "realme,rmx2180-hx83102d";
+			reg = <0>;
+		};
+	};
+
+	/* i2c5: bus 0 (aliased) - BQ25890 charger at 0x6a */
+	i2c5: i2c@11016000 {
+		compatible = "mediatek,mt6765-i2c", "mediatek,mt8183-i2c";
+		reg = <0x11016000 0x1000>, <0x11000580 0x80>;
+		clocks = <&infracfg CLK_INFRA_I2C_AP>,
+			 <&infracfg CLK_INFRA_AP_DMA>;
+		clock-names = "main", "dma";
+		clock-frequency = <100000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c5_pins>;
+		status = "okay";
+
+		charger@6a {
+			compatible = "ti,bq25890";
+			reg = <0x6a>;
+			ti,input-current-limit-ma = <2000>;
+			ti,charge-current-ma = <2048>;
+			ti,charge-voltage-mv = <4208>;
+		};
+	};
+};
 
 &uart0 {
 	current-speed = <921600>;
@@ -61,10 +115,76 @@
 	status = "okay";
 };
 
+&main_pmic {
+	keys {
+		mediatek,long-press-mode = <2>;
+		power-off-time-sec = <0>;
+
+		key-power {
+			linux,keycodes = <KEY_POWER>;
+		};
+
+		key-home {
+			linux,keycodes = <KEY_VOLUMEUP>;
+		};
+	};
+
+	regulators {
+		ldo_vmc: ldo-vmc {
+			regulator-name = "vmc";
+		};
+
+		ldo_vmch: ldo-vmch {
+			regulator-name = "vmch";
+		};
+	};
+};
+
+&keypad {
+	pinctrl-names = "default";
+	pinctrl-0 = <&keypad_gpio_pins>;
+	status = "okay";
+};
+
 &mmc1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc1_pins>;
+	vmmc-supply = <&ldo_vmch>;
+	vqmmc-supply = <&ldo_vmc>;
 	bus-width = <4>;
 	cap-sd-highspeed;
 	max-frequency = <50000000>;
 	broken-cd;
 	status = "okay";
+};
+
+&pio {
+	i2c5_pins: i2c5-pins {
+		pins {
+			pinmux = <0x3001 0x3101>; /* GPIO48/49 func1 SCL5/SDA5 */
+		};
+	};
+
+	keypad_gpio_pins: keypad-gpio-pins {
+		pins {
+			pinmux = <0x5e00>; /* GPIO94 func0 (volume-down) */
+			input-enable;
+			bias-pull-up = <101>;
+		};
+	};
+
+	mmc1_pins: mmc1-pins {
+		pins-cmd-dat {
+			/* GPIO30 CMD, 31 DAT3, 32 DAT0, 33 DAT2, 34 DAT1, func 1 */
+			pinmux = <0x1e01 0x1f01 0x2001 0x2101 0x2201>;
+			input-enable;
+			bias-pull-up = <101>;
+		};
+
+		pins-clk {
+			/* GPIO29 CLK, func 1 */
+			pinmux = <0x1d01>;
+			bias-pull-down = <102>;
+		};
+	};
 };
