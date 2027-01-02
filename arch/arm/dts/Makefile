@@ -1078,6 +1078,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += \
 	mt8183-pumpkin.dtb \
 	mt6765-xiaomi-blossom.dtb \
 	mt6765-realme-rmx2180.dtb \
+	mt6765-lenovo-tab-m10-fhd-plus.dtb \
 	mt8366-genio-360-evk.dtb \
 	mt8371-genio-520-evk.dtb \
 	mt8371-genio-520-evk-edp.dtb \

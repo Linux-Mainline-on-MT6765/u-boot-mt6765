@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+
+#include "mt6765.dtsi"
+
+/ {
+	model = "Lenovo Tab M10 FHD Plus (TB-X606F)";
+	compatible = "lenovo,tab-m10-fhd-plus", "mediatek,mt6765";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc1;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+		u-boot,lk-fdt = <&lk_fdt>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* LK uses 1216 pixels per line, of which 1200 are visible. */
+		framebuffer@7dfe0000 {
+			compatible = "simple-framebuffer";
+			reg = <0x7dfe0000 0x008e8000>;
+			width = <1200>;
+			height = <1920>;
+			stride = <0x1300>;
+			format = "a8r8g8b8";
+			u-boot,opaque-alpha;
+		};
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/* LK writes the DTB at the Android boot image's tags address. */
+		lk_fdt: fdt@47880000 {
+			reg = <0x47880000 0x00400000>;
+			no-map;
+		};
+
+		ramoops@47c90000 {
+			compatible = "ramoops";
+			reg = <0x47c90000 0x000e0000>;
+			console-size = <0x00040000>;
+		};
+	};
+
+	/* Limit U-Boot allocations to this range; Linux gets LK's map. */
+	memory@48000000 {
+		device_type = "memory";
+		reg = <0x48000000 0x28000000>;
+	};
+};
+
+&main_pmic {
+	regulators {
+		vemc: ldo-vemc {
+			regulator-name = "vemc";
+			regulator-min-microvolt = <2900000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-enable-ramp-delay = <44>;
+			regulator-always-on;
+		};
+
+		vio18: ldo-vio18 {
+			regulator-name = "vio18";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-enable-ramp-delay = <264>;
+			regulator-always-on;
+		};
+
+		vmch: ldo-vmch {
+			regulator-name = "vmch";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-enable-ramp-delay = <44>;
+			regulator-boot-on;
+		};
+
+		vmc: ldo-vmc {
+			regulator-name = "vmc";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-enable-ramp-delay = <44>;
+			regulator-boot-on;
+		};
+	};
+};
+
+&mmc0 {
+	compatible = "mediatek,mt6765-mmc", "mediatek,mt8183-mmc";
+	clocks = <&topckgen CLK_TOP_MUX_MSDC50_0>,
+		 <&infracfg CLK_INFRA_MSDC0>, <&infracfg CLK_INFRA_MSDC0_SRC>;
+	clock-names = "source", "hclk", "source_cg";
+	assigned-clocks = <&topckgen CLK_TOP_MUX_MSDC50_0>,
+			  <&topckgen CLK_TOP_MUX_MSDC50_HCLK>;
+	assigned-clock-parents = <&topckgen CLK_TOP_CLK26M>,
+				 <&topckgen CLK_TOP_CLK26M>;
+	bus-width = <8>;
+	max-frequency = <26000000>;
+	non-removable;
+	no-sd;
+	no-sdio;
+	vmmc-supply = <&vemc>;
+	vqmmc-supply = <&vio18>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&msdc0_legacy_pins>;
+	status = "okay";
+};
+
+&mmc1 {
+	compatible = "mediatek,mt6765-mmc", "mediatek,mt8183-mmc";
+	clocks = <&topckgen CLK_TOP_MUX_MSDC30_1>,
+		 <&infracfg CLK_INFRA_MSDC1>, <&infracfg CLK_INFRA_MSDC1_SRC>;
+	clock-names = "source", "hclk", "source_cg";
+	assigned-clocks = <&topckgen CLK_TOP_MUX_MSDC30_1>;
+	assigned-clock-parents = <&topckgen CLK_TOP_CLK26M>;
+	bus-width = <4>;
+	max-frequency = <26000000>;
+	cap-sd-highspeed;
+	no-mmc;
+	no-sdio;
+	no-1-8-v;
+	disable-wp;
+	cd-gpios = <&pio 1 GPIO_ACTIVE_HIGH>;
+	vmmc-supply = <&vmch>;
+	vqmmc-supply = <&vmc>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&msdc1_legacy_pins>, <&sd_cd_pins>;
+	status = "okay";
+};
+
+&pio {
+	msdc0_legacy_pins: msdc0-legacy-pins {
+		pins-cmd-dat {
+			/* CMD followed by DAT0 through DAT7. */
+			pinmux = <(MTK_PIN_NO(122) | 1)>,
+				 <(MTK_PIN_NO(123) | 1)>, <(MTK_PIN_NO(128) | 1)>,
+				 <(MTK_PIN_NO(125) | 1)>, <(MTK_PIN_NO(132) | 1)>,
+				 <(MTK_PIN_NO(126) | 1)>, <(MTK_PIN_NO(129) | 1)>,
+				 <(MTK_PIN_NO(127) | 1)>, <(MTK_PIN_NO(130) | 1)>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+			input-enable;
+			drive-strength = <3>;
+		};
+
+		pins-clk {
+			pinmux = <(MTK_PIN_NO(124) | 1)>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+			input-enable;
+			drive-strength = <3>;
+		};
+	};
+
+	msdc1_legacy_pins: msdc1-legacy-pins {
+		pins-cmd-dat {
+			/* CMD followed by DAT0 through DAT3. */
+			pinmux = <(MTK_PIN_NO(30) | 1)>,
+				 <(MTK_PIN_NO(32) | 1)>,
+				 <(MTK_PIN_NO(34) | 1)>,
+				 <(MTK_PIN_NO(33) | 1)>,
+				 <(MTK_PIN_NO(31) | 1)>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+			input-enable;
+			drive-strength = <3>;
+		};
+
+		pins-clk {
+			pinmux = <(MTK_PIN_NO(29) | 1)>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+			input-enable;
+			drive-strength = <3>;
+		};
+	};
+
+	sd_cd_pins: sd-cd-pins {
+		pins-cd {
+			pinmux = <MTK_PIN_NO(1)>;
+			input-enable;
+			input-schmitt-enable;
+			bias-pull-down;
+		};
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&watchdog {
+	timeout-sec = <10>;
+	hw_margin_ms = <1000>;
+	status = "okay";
+};

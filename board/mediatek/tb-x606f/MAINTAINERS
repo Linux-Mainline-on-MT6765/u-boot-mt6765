@@ -1,0 +1,6 @@
+LENOVO TAB M10 FHD PLUS (TB-X606F)
+S:	Orphan
+F:	arch/arm/dts/mt6765-lenovo-tab-m10-fhd-plus.dts
+F:	board/mediatek/tb-x606f/
+F:	configs/mt6765_lenovo_tb_x606f_defconfig
+F:	doc/board/mediatek/tb-x606f.rst
