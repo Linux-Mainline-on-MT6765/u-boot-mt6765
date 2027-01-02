@@ -4,6 +4,8 @@
 #include <dm/ofnode.h>
 #include <env.h>
 #include <fdt_support.h>
+#include <init.h>
+#include <log.h>
 #include <linux/libfdt.h>
 
 #include "lk.h"
@@ -102,4 +104,32 @@ int mt6765_lk_validate_ram(phys_addr_t start, phys_size_t size)
 	}
 
 	return 0;
+}
+
+/* bootm has copied LK's tree and set /chosen/bootargs from extlinux. */
+int ft_board_setup(void *blob, struct bd_info *bd)
+{
+	const char *marker = env_get("boot_source_arg");
+	const char *args = env_get("bootargs");
+	char cmdline[CONFIG_SYS_CBSIZE + 32];
+	int chosen, ret;
+
+	if (!marker || !*marker)
+		return 0;
+	chosen = fdt_path_offset(blob, "/chosen");
+	if (chosen < 0)
+		return chosen;
+	/* fdt_initrd() will write the addresses of the initrd loaded by U-Boot. */
+	ret = fdt_delprop(blob, chosen, "linux,initrd-start");
+	if (ret && ret != -FDT_ERR_NOTFOUND)
+		return ret;
+	ret = fdt_delprop(blob, chosen, "linux,initrd-end");
+	if (ret && ret != -FDT_ERR_NOTFOUND)
+		return ret;
+	ret = snprintf(cmdline, sizeof(cmdline), "%s%s%s", args ?: "",
+		       args && *args ? " " : "", marker);
+	if (ret < 0 || ret >= sizeof(cmdline))
+		return -E2BIG;
+	ret = fdt_setprop_string(blob, chosen, "bootargs", cmdline);
+	return ret;
 }
