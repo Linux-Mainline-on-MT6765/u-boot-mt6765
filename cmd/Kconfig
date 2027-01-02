@@ -531,6 +531,15 @@ config CMD_BOOTMENU
 	help
 	  Add an ANSI terminal boot menu command.
 
+config CMD_BOOTMENU_UPARROW
+	bool "Reopen the boot menu with Up-arrow on an empty prompt"
+	depends on CMD_BOOTMENU && CMDLINE_EDITING
+	help
+	  When the shell prompt is empty, pressing the Up-arrow key (Ctrl-P)
+	  opens the interactive boot menu instead of recalling an empty
+	  history entry.  Handy on keypad-only devices where the shell can
+	  be entered by accident.
+
 config CMD_ADTIMG
 	bool "adtimg"
 	help

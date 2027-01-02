@@ -708,6 +708,14 @@ int do_bootmenu(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	return 0;
 }
 
+#if !defined(CONFIG_XPL_BUILD) && CONFIG_IS_ENABLED(CMD_BOOTMENU_UPARROW)
+/* Reopen the interactive boot menu from the shell's Up-arrow hook. */
+int bootmenu_run_interactive(void)
+{
+	return bootmenu_show(0, -1);
+}
+#endif
+
 U_BOOT_CMD(
 	bootmenu, 2, 1, do_bootmenu,
 	"ANSI terminal bootmenu",
