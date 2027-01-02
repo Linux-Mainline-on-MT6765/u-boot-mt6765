@@ -208,6 +208,7 @@ config SYS_BOARD
 	default "mt8512" if TARGET_MT8512
 	default "mt8516" if TARGET_MT8516
 	default "mt8518" if TARGET_MT8518
+	default "mt6765" if TARGET_MT6765
 	default ""
 	help
 	  This option contains information about board name.
