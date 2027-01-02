@@ -10,6 +10,7 @@
 #include <cpu_func.h>
 #include <dm.h>
 #include <mmc.h>
+#include <power/regulator.h>
 #include <errno.h>
 #include <malloc.h>
 #include <mapmem.h>
@@ -1048,6 +1049,16 @@ static int msdc_ops_set_ios(struct udevice *dev)
 	struct mmc *mmc = &plat->mmc;
 	uint clock = mmc->clock;
 
+	/* The MTK glue does not switch vmmc/vqmmc itself; do it here. */
+#if CONFIG_IS_ENABLED(DM_REGULATOR)
+	if (mmc->vmmc_supply)
+		regulator_set_value(mmc->vmmc_supply, 3300000);
+	if (mmc->vqmmc_supply)
+		regulator_set_value(mmc->vqmmc_supply,
+				    mmc->signal_voltage == MMC_SIGNAL_VOLTAGE_180 ?
+				    1800000 : 3300000);
+#endif
+
 	msdc_set_buswidth(host, mmc->bus_width);
 
 	if (mmc->clk_disable)
@@ -1968,6 +1979,17 @@ static const struct msdc_compatible mt8516_compat = {
 	.stop_clk_fix = true,
 };
 
+static const struct msdc_compatible mt6765_compat = {
+	.clk_div_bits = 12,
+	.pad_tune0 = true,
+	.async_fifo = true,
+	.data_tune = false,
+	.busy_check = true,
+	.stop_clk_fix = true,
+	.enhance_rx = true,
+	.use_dma_mode = true,
+};
+
 static const struct msdc_compatible mt8183_compat = {
 	.clk_div_bits = 12,
 	.pad_tune0 = true,
@@ -2001,6 +2023,7 @@ static const struct udevice_id msdc_ids[] = {
 	{ .compatible = "mediatek,mt7981-mmc", .data = (ulong)&mt7981_compat },
 	{ .compatible = "mediatek,mt8512-mmc", .data = (ulong)&mt8512_compat },
 	{ .compatible = "mediatek,mt8516-mmc", .data = (ulong)&mt8516_compat },
+	{ .compatible = "mediatek,mt6765-mmc", .data = (ulong)&mt6765_compat },
 	{ .compatible = "mediatek,mt8183-mmc", .data = (ulong)&mt8183_compat },
 	{ .compatible = "mediatek,mt8189-mmc", .data = (ulong)&mt8189_compat },
 	{}
