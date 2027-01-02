@@ -1,9 +1,14 @@
 if TARGET_MT6765
 
-config SYS_SOC
-	default "mt6765"
+config MT6765_LK_ARM64
+	bool "Boot from Little Kernel using the ARM64 Linux boot protocol"
+	help
+	  Enable this if Little Kernel (LK), the stock bootloader, loads
+	  U-Boot as an ARM64 Linux Image and passes a device tree in x0.
+	  Leave this disabled on devices that start U-Boot in ARM32 state
+	  and use the trampoline to switch to AArch64.
 
-config SYS_CONFIG_NAME
-	default "mt6765"
+config LNX_KRNL_IMG_TEXT_OFFSET_BASE
+	default 0x40000000 if MT6765_LK_ARM64
 
 endif

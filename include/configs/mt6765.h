@@ -4,9 +4,11 @@
 #define CFG_SYS_INIT_RAM_ADDR	0x48700000
 #define CFG_SYS_INIT_RAM_SIZE	0x80000
 
+#ifndef CONFIG_MT6765_LK_ARM64
 #define CFG_EXTRA_ENV_SETTINGS \
 	"stdin=serial,mt6765-keypad\0" \
 	"stdout=serial\0" \
-	"stderr=serial\0" \
+	"stderr=serial\0"
+#endif
 
 #endif

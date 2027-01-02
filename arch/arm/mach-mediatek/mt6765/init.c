@@ -3,6 +3,7 @@
 
 #include <config.h>
 #include <env.h>
+#include <fdtdec.h>
 #include <init.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
@@ -11,6 +12,8 @@
 #include <asm/io.h>
 #include <asm/system.h>
 #include <dm/device.h>
+
+#include "lk.h"
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -38,6 +41,16 @@ void mtk_setup_serialno(void);
 
 int dram_init(void)
 {
+	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64)) {
+		int ret = fdtdec_setup_mem_size_base();
+
+		if (!ret)
+			ret = mt6765_lk_validate_ram(gd->ram_base, gd->ram_size);
+		if (ret)
+			puts("Invalid LK FDT or unsafe U-Boot allocation window\n");
+		return ret;
+	}
+
 	gd->ram_base = 0x40000000;
 	gd->ram_size = 0x80000000;
 
@@ -47,6 +60,9 @@ int dram_init(void)
 int dram_init_banksize(void)
 {
 	phys_addr_t fb_base, fb_size, fb_end;
+
+	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64))
+		return fdtdec_setup_memory_banksize();
 
 	if (of_machine_is_compatible("realme,rmx2180")) {
 		fb_base = RMX2180_FB_BASE;
@@ -75,6 +91,14 @@ int board_init(void)
 
 int board_late_init(void)
 {
+	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64)) {
+		if (mt6765_lk_set_boot_fdt()) {
+			puts("Cannot pass LK firmware tree to Linux\n");
+			reset_cpu();
+		}
+		return 0;
+	}
+
 	mtk_setup_serialno();
 
 	if (of_machine_is_compatible("xiaomi,blossom"))
@@ -110,6 +134,13 @@ void reset_cpu(void)
 	writel((1 << 11) | TOPRGU_WDT_LENGTH_KEY, TOPRGU_WDT_LENGTH);
 	writel(TOPRGU_WDT_RST_KEY, TOPRGU_WDT_RST);
 	writel(reg, TOPRGU_WDT_MODE);
+
+	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64)) {
+		writel(TOPRGU_SWRST_KEY, TOPRGU_WDT_SWRST);
+		/* If the software reset fails, wait for the watchdog to expire. */
+		for (;;)
+			asm volatile("wfi");
+	}
 
 	while (1) {
 		writel(TOPRGU_SWRST_KEY, TOPRGU_WDT_SWRST);

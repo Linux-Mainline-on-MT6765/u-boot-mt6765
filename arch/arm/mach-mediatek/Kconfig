@@ -87,7 +87,8 @@ config TARGET_MT8183
 config TARGET_MT6765
 	bool "MediaTek MT6765 / MT6762 SoCs"
 	select ARM64
-	select ENABLE_ARM_SOC_BOOT0_HOOK
+	select ENABLE_ARM_SOC_BOOT0_HOOK if !MT6765_LK_ARM64
+	select LINUX_KERNEL_IMAGE_HEADER if MT6765_LK_ARM64
 	help
 	  The MediaTek MT6765 (Helio G35) and MT6762 (G25) are
 	  ARM64-capable SoCs with an octa-core Cortex-A53 CPU. They include
@@ -291,5 +292,7 @@ config MTK_TZ_MOVABLE
 	select ARCH_MISC_INIT
 	select OF_SYSTEM_SETUP
 	bool
+
+source "arch/arm/mach-mediatek/mt6765/Kconfig"
 
 endif

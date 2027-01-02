@@ -72,6 +72,15 @@ Example
 	};
 };
 
+u-boot,lk-fdt property
+----------------------
+
+Little Kernel (LK) passes a DTB address in x0 when it starts U-Boot
+using the ARM64 Linux boot protocol. In the U-Boot control DT, this
+phandle points to a /reserved-memory child. Its reg property gives the
+address range that must contain the entire DTB from LK. U-Boot checks
+the range before using the DTB. Linux does not use this property.
+
 u-boot,spl-boot-order property
 ------------------------------
 
