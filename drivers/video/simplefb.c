@@ -90,6 +90,9 @@ static int simple_video_probe(struct udevice *dev)
 		   strcmp(format, "x8r8g8b8") == 0) {
 		uc_priv->bpix = VIDEO_BPP32;
 		uc_priv->format = VIDEO_X8R8G8B8;
+		if (strcmp(format, "a8r8g8b8") == 0 &&
+		    ofnode_read_bool(node, "u-boot,opaque-alpha"))
+			uc_priv->format = VIDEO_A8R8G8B8;
 	} else if (strcmp(format, "a2r10g10b10") == 0 ||
 		   strcmp(format, "x2r10g10b10") == 0) {
 		uc_priv->bpix = VIDEO_BPP32;
