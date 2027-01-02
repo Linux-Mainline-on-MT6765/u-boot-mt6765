@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* ARM64 boot from Little Kernel on MT6765. */
 
+#include <cpu_func.h>
 #include <dm/ofnode.h>
 #include <env.h>
 #include <fdt_support.h>
 #include <init.h>
 #include <log.h>
+#include <asm/cache.h>
+#include <asm/io.h>
+#include <asm/system.h>
 #include <linux/libfdt.h>
+#include <linux/log2.h>
+#include <linux/string.h>
 
 #include "lk.h"
 
@@ -106,6 +112,91 @@ int mt6765_lk_validate_ram(phys_addr_t start, phys_size_t size)
 	return 0;
 }
 
+/* Linux's fs/pstore/ram_core.c uses this layout for an ECC-free console. */
+struct lk_ramoops_console {
+	u32 sig;
+	u32 start;
+	u32 size;
+	u8 data[];
+};
+
+#define RAMOOPS_SIG 0x43474244
+
+void mt6765_lk_record(const char *message)
+{
+	const void *fdt = lk_fdt();
+	struct lk_ramoops_console *log;
+	fdt_size_t len;
+	fdt_addr_t base;
+	ofnode node, parent;
+	u32 count, next, cap;
+	int rmem, sub;
+
+	if (!fdt)
+		return;
+	parent = ofnode_path("/reserved-memory");
+	if (!ofnode_valid(parent))
+		return;
+	ofnode_for_each_subnode(node, parent)
+		if (ofnode_device_is_compatible(node, "ramoops"))
+			break;
+	if (!ofnode_valid(node) || ofnode_read_bool(node, "record-size") ||
+	    ofnode_read_bool(node, "pmsg-size") || ofnode_read_bool(node, "ftrace-size") ||
+	    ofnode_read_bool(node, "ecc-size"))
+		return;
+
+	/* Get the console buffer address and size from the control DT. */
+	base = ofnode_get_addr_size_index_notrans(node, 0, &len);
+	cap = ofnode_read_u32_default(node, "console-size", 0);
+	if (base == FDT_ADDR_T_NONE || !IS_ALIGNED(base, ARCH_DMA_MINALIGN) ||
+	    cap <= sizeof(*log) || !is_power_of_2(cap) || cap > len)
+		return;
+
+	/* Do not write unless LK's DT describes the same console buffer. */
+	rmem = fdt_path_offset(fdt, "/reserved-memory");
+	if (rmem < 0)
+		return;
+	fdt_for_each_subnode(sub, fdt, rmem) {
+		if (!fdt_node_check_compatible(fdt, sub, "ramoops") &&
+		    fdtdec_get_uint(fdt, sub, "console-size", 0) == cap &&
+		    !fdt_getprop(fdt, sub, "record-size", NULL) &&
+		    !fdt_getprop(fdt, sub, "pmsg-size", NULL) &&
+		    !fdt_getprop(fdt, sub, "ftrace-size", NULL) &&
+		    !fdt_getprop(fdt, sub, "ecc-size", NULL) &&
+		    lk_reg_overlaps(fdt, sub, rmem, base, base + len, true) == 1)
+			break;
+	}
+	if (sub < 0)
+		return;
+
+	log = (struct lk_ramoops_console *)(uintptr_t)base;
+	len = cap;
+	cap -= sizeof(*log);
+	count = 0;
+	next = 0;
+	if (log->sig == RAMOOPS_SIG && log->size <= cap && log->start < cap &&
+	    (log->size == cap || log->start == log->size)) {
+		count = log->size;
+		next = log->start;
+	}
+
+	while (*message) {
+		log->data[next++] = *message++;
+		if (next == cap)
+			next = 0;
+		if (count < cap)
+			count++;
+	}
+
+	log->start = next;
+	log->size = count;
+	log->sig = RAMOOPS_SIG;
+	if (dcache_status())
+		flush_dcache_range(base, base + len);
+	/* Complete writes to persistent RAM before Linux boot or reset. */
+	mb();
+}
+
 /* bootm has copied LK's tree and set /chosen/bootargs from extlinux. */
 int ft_board_setup(void *blob, struct bd_info *bd)
 {
@@ -131,5 +222,7 @@ int ft_board_setup(void *blob, struct bd_info *bd)
 	if (ret < 0 || ret >= sizeof(cmdline))
 		return -E2BIG;
 	ret = fdt_setprop_string(blob, chosen, "bootargs", cmdline);
+	if (!ret)
+		mt6765_lk_record("U-Boot: passing extlinux generation and LK tree to Linux\n");
 	return ret;
 }

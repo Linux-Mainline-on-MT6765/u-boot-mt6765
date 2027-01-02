@@ -44,10 +44,13 @@ int dram_init(void)
 	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64)) {
 		int ret = fdtdec_setup_mem_size_base();
 
+		mt6765_lk_record("\nU-Boot: entered from LK\n");
 		if (!ret)
 			ret = mt6765_lk_validate_ram(gd->ram_base, gd->ram_size);
-		if (ret)
+		if (ret) {
 			puts("Invalid LK FDT or unsafe U-Boot allocation window\n");
+			mt6765_lk_record("U-Boot: invalid LK FDT or unsafe RAM window\n");
+		}
 		return ret;
 	}
 
@@ -86,6 +89,8 @@ int dram_init_banksize(void)
 
 int board_init(void)
 {
+	if (IS_ENABLED(CONFIG_MT6765_LK_ARM64))
+		mt6765_lk_record("U-Boot: relocated, starting drivers\n");
 	return 0;
 }
 
@@ -96,6 +101,7 @@ int board_late_init(void)
 			puts("Cannot pass LK firmware tree to Linux\n");
 			reset_cpu();
 		}
+		mt6765_lk_record("U-Boot: console ready, starting extlinux boot\n");
 		return 0;
 	}
 
