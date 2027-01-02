@@ -595,6 +595,11 @@ int mtk_pinconf_drive_set_v1(struct udevice *dev, u32 pin, u32 arg)
 	return err;
 }
 
+int mtk_pinconf_drive_set_raw(struct udevice *dev, u32 pin, u32 arg)
+{
+	return mtk_hw_set_value(dev, pin, PINCTRL_PIN_REG_DRV, arg);
+}
+
 int mtk_pinconf_drive_set(struct udevice *dev, u32 pin, u32 arg)
 {
 	int err;

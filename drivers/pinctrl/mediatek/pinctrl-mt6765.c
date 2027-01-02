@@ -432,6 +432,34 @@ static const struct mtk_pin_field_calc mt6765_pin_r1_range[] = {
 	PIN_FIELD_BASE_CALC(133, 133, IOCFG_0, 0x0060, 0x10, 11, 1, 32, 0),
 };
 
+/* Input enables for the MSDC0 and MSDC1 pins and GPIO1. */
+static const struct mtk_pin_field_calc mt6765_pin_ies_range[] = {
+	PIN_FIELD_BASE_CALC(1, 1, IOCFG_8, 0x0030, 0x10, 7, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(29, 30, IOCFG_4, 0x0020, 0x10, 0, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(31, 31, IOCFG_4, 0x0020, 0x10, 5, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(32, 32, IOCFG_4, 0x0020, 0x10, 2, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(33, 33, IOCFG_4, 0x0020, 0x10, 4, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(34, 34, IOCFG_4, 0x0020, 0x10, 3, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(122, 123, IOCFG_0, 0x0080, 0x10, 2, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(124, 124, IOCFG_0, 0x0080, 0x10, 1, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(125, 125, IOCFG_0, 0x0080, 0x10, 5, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(126, 126, IOCFG_0, 0x0080, 0x10, 7, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(127, 127, IOCFG_0, 0x0080, 0x10, 9, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(128, 128, IOCFG_0, 0x0080, 0x10, 4, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(129, 129, IOCFG_0, 0x0080, 0x10, 8, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(130, 130, IOCFG_0, 0x0080, 0x10, 10, 1, 32, 0),
+	PIN_FIELD_BASE_CALC(132, 132, IOCFG_0, 0x0080, 0x10, 6, 1, 32, 0),
+};
+
+static const struct mtk_pin_field_calc mt6765_pin_drv_range[] = {
+	PIN_FIELD_BASE_CALC(29, 30, IOCFG_4, 0x0000, 0x10, 0, 3, 32, 0),
+	PIN_FIELD_BASE_CALC(31, 34, IOCFG_4, 0x0000, 0x10, 6, 3, 32, 1),
+	PIN_FIELD_BASE_CALC(122, 123, IOCFG_0, 0x0000, 0x10, 9, 3, 32, 0),
+	PIN_FIELD_BASE_CALC(124, 124, IOCFG_0, 0x0000, 0x10, 6, 3, 32, 0),
+	PIN_FIELD_BASE_CALC(125, 130, IOCFG_0, 0x0000, 0x10, 12, 3, 32, 1),
+	PIN_FIELD_BASE_CALC(132, 132, IOCFG_0, 0x0000, 0x10, 12, 3, 32, 0),
+};
+
 static const struct mtk_pin_reg_calc mt6765_reg_cals[PINCTRL_PIN_REG_MAX] = {
 	[PINCTRL_PIN_REG_MODE] = MTK_RANGE(mt6765_pin_mode_range),
 	[PINCTRL_PIN_REG_DIR]  = MTK_RANGE(mt6765_pin_dir_range),
@@ -443,6 +471,8 @@ static const struct mtk_pin_reg_calc mt6765_reg_cals[PINCTRL_PIN_REG_MAX] = {
 	[PINCTRL_PIN_REG_PUPD] = MTK_RANGE(mt6765_pin_pupd_range),
 	[PINCTRL_PIN_REG_R0]   = MTK_RANGE(mt6765_pin_r0_range),
 	[PINCTRL_PIN_REG_R1]   = MTK_RANGE(mt6765_pin_r1_range),
+	[PINCTRL_PIN_REG_IES]  = MTK_RANGE(mt6765_pin_ies_range),
+	[PINCTRL_PIN_REG_DRV]  = MTK_RANGE(mt6765_pin_drv_range),
 };
 
 static const struct mtk_io_type_desc mt6765_io_type[] = {
@@ -453,6 +483,7 @@ static const struct mtk_io_type_desc mt6765_io_type[] = {
 	[IO_TYPE_GRP1] = {
 		.name = "pupd_r0_r1",
 		.bias_set = mtk_pinconf_bias_set_pupd_r1_r0,
+		.drive_set = mtk_pinconf_drive_set_raw,
 	},
 };
 
